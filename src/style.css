@@ -1,0 +1,845 @@
+:root {
+  --space: #020308;
+  --ink: #eef0fa;
+  --muted: #9298b0;
+  --hair: rgba(255, 255, 255, 0.08);
+  --field: rgba(255, 255, 255, 0.06);
+  --field-hover: rgba(255, 255, 255, 0.11);
+  --gold: #ffc65a;
+  --danger: #ff8a80;
+  /* Inter for everything the host reads up close; the wide display face only for what the audience reads. */
+  --ui: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --display: 'Unbounded Variable', ui-rounded, system-ui, sans-serif;
+  /* Shared by every large gold number on the stage. */
+  --gold-fill: linear-gradient(180deg, #ffffff 22%, #fff1cc 52%, #ffc65a 88%);
+  --gold-glow: drop-shadow(0 0.02em 0.03em rgba(30, 10, 0, 0.8)) drop-shadow(0 0 0.07em rgba(255, 190, 90, 0.95))
+    drop-shadow(0 0 0.3em rgba(255, 140, 40, 0.6));
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--space);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+body:not(.awake) {
+  cursor: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Darkened corners pull the eye to the middle of the stage. */
+#vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0) 52%, rgba(0, 0, 0, 0.5) 100%);
+}
+
+/* ---------- The reveal: the one loud thing on the page ---------- */
+
+#reveal {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  font-family: var(--display);
+  /* The glow sits on the wrapper so it survives the number's own blur-in. */
+  filter: var(--gold-glow);
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+
+#reveal-number {
+  position: relative;
+  display: block;
+  padding: 0 0.1em;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  /* Shrinks for long numbers so any range fits the screen. */
+  font-size: min(38vh, calc(84vw / (var(--digits, 3) * 0.86)));
+  background: var(--gold-fill);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+#reveal-caption {
+  margin-top: 1.2vh;
+  font-size: clamp(14px, 3.4vh, 44px);
+  font-weight: 500;
+  color: #fff1cc;
+}
+
+#reveal.on {
+  opacity: 1;
+}
+
+#reveal.on #reveal-number {
+  animation: arrive 1.1s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* A cancelled winner: the gold drains out and a line goes through it. */
+#reveal.void {
+  filter: none;
+}
+
+#reveal.void #reveal-number {
+  background: #596078;
+  -webkit-background-clip: text;
+  background-clip: text;
+  transition: background 0.3s ease;
+}
+
+#reveal.void #reveal-number::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 0.07em;
+  border-radius: 1em;
+  background: var(--danger);
+  transform: rotate(-5deg);
+  animation: strike 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+#reveal.void #reveal-caption {
+  color: var(--danger);
+}
+
+@keyframes strike {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes arrive {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+    filter: blur(28px);
+    letter-spacing: 0.3em;
+  }
+  45% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    transform: scale(1);
+    letter-spacing: -0.02em;
+  }
+}
+
+#flash {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 50%, #fff 0%, #ffe9b8 30%, rgba(255, 190, 90, 0) 75%);
+}
+
+#flash.on {
+  animation: flash 0.9s ease-out both;
+}
+
+@keyframes flash {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---------- Every winner of one prize, large ---------- */
+
+#board {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3vh;
+  padding: 6vh 6vw;
+  pointer-events: none;
+  text-align: center;
+  font-family: var(--display);
+  animation: board-in 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes board-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+#board-title {
+  margin: 0;
+  font-size: clamp(18px, 5vh, 64px);
+  font-weight: 600;
+  line-height: 1.1;
+  color: #fff1cc;
+  text-shadow: 0 0 0.5em rgba(255, 150, 50, 0.6);
+}
+
+#board-numbers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 1), auto);
+  justify-content: center;
+  gap: 0.42em 0.7em;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  /* As large as the grid allows, in both directions. */
+  font-size: min(
+    34vh,
+    calc(82vw / var(--cols, 1) / (var(--digits, 3) * 0.86 + 0.7)),
+    calc(60vh / var(--rows, 1) / 1.28)
+  );
+  filter: var(--gold-glow);
+}
+
+#board-numbers li {
+  background: var(--gold-fill);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+#board-note {
+  margin: 0;
+  font-family: var(--ui);
+  font-size: clamp(12px, 2.2vh, 26px);
+  color: var(--muted);
+}
+
+/* ---------- Winners so far, by prize ---------- */
+
+#history {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  width: clamp(220px, 22vw, 420px);
+  max-height: calc(100vh - 40px);
+  overflow: hidden;
+  display: grid;
+  gap: 1em;
+  padding: 1.15em 1.25em;
+  border: 1px solid var(--hair);
+  border-radius: 16px;
+  background: rgba(8, 9, 18, 0.5);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: none;
+  font-size: clamp(12px, 1.7vh, 22px);
+  transition: opacity 0.5s ease;
+}
+
+#history h3 {
+  margin: 0 0 0.3em;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1em;
+  font-size: 1em;
+  font-weight: 600;
+}
+
+#history h3 span {
+  flex: none;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+#history ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1em 0.85em;
+  font-size: 1.12em;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+}
+
+#history p {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* The stage stays clear during a draw and while the big board is up. */
+body:not([data-phase='idle']):not([data-phase='return']) #history,
+body.board-open #history {
+  opacity: 0;
+}
+
+#notice {
+  position: fixed;
+  left: 50%;
+  bottom: 8vh;
+  transform: translateX(-50%);
+  margin: 0;
+  max-width: min(80vw, 62ch);
+  padding: 0.8em 1.3em;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: rgba(8, 9, 18, 0.88);
+  font-size: 13.5px;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+#notice.on {
+  opacity: 1;
+}
+
+/* ---------- Host panel ---------- */
+
+#panel {
+  position: fixed;
+  top: 20px;
+  left: 20px;
+  width: 336px;
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  border: 1px solid var(--hair);
+  border-radius: 16px;
+  background: rgba(13, 14, 26, 0.76);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+  scrollbar-width: thin;
+  scrollbar-color: var(--hair) transparent;
+  transition:
+    opacity 0.3s ease,
+    transform 0.3s ease;
+}
+
+body:not(.awake) #panel {
+  opacity: 0;
+  transform: translateX(-10px);
+  pointer-events: none;
+}
+
+#panel p {
+  margin: 0;
+}
+
+#panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 10px;
+}
+
+.brand {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+#count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.block {
+  padding: 0 10px;
+  display: grid;
+  gap: 2px;
+}
+
+.block.actions {
+  padding: 12px 16px 16px;
+  gap: 8px;
+}
+
+/* Prize list: pick the prize the next draw is for. */
+
+#prize-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+
+.prize-row {
+  width: 100%;
+  height: 40px;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 0 8px 0 10px;
+  background: transparent;
+  text-align: left;
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.prize-row .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prize-row .progress {
+  font-size: 12.5px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.prize-row.done .progress {
+  color: var(--gold);
+}
+
+.prize-row[aria-pressed='true'] {
+  background: rgba(255, 198, 90, 0.11);
+  box-shadow: inset 0 0 0 1px rgba(255, 198, 90, 0.42);
+}
+
+.prize-row:disabled {
+  opacity: 1;
+}
+
+.prize-row:disabled:not([aria-pressed='true']) {
+  opacity: 0.45;
+}
+
+/* Collapsible sections */
+
+details {
+  border-top: 1px solid var(--hair);
+}
+
+summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  list-style: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.2s ease;
+}
+
+details[open] > summary::after {
+  transform: translateY(1px) rotate(-135deg);
+}
+
+summary span {
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+details .body {
+  display: grid;
+  gap: 12px;
+  padding: 2px 16px 16px;
+}
+
+.field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.field > span {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.help {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.error {
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.name-row {
+  display: grid;
+  grid-template-columns: 1fr 84px;
+  gap: 8px;
+}
+
+input[type='number'],
+input[type='text'] {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+input[type='number']:hover:not(:disabled),
+input[type='text']:hover:not(:disabled) {
+  background: var(--field-hover);
+}
+
+input[type='number']:focus,
+input[type='text']:focus {
+  outline: none;
+  border-color: rgba(255, 198, 90, 0.65);
+}
+
+input.big {
+  height: 44px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+input[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input:disabled {
+  opacity: 0.5;
+}
+
+/* Three-way switch for what happens after the first winner */
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--field);
+}
+
+.segmented label {
+  position: relative;
+  cursor: pointer;
+}
+
+.segmented input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.segmented span {
+  display: block;
+  padding: 7px 0;
+  border-radius: 8px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--muted);
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.segmented input:checked + span {
+  background: rgba(255, 255, 255, 0.15);
+  color: var(--ink);
+}
+
+.segmented input:focus-visible + span {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+
+.segmented input:disabled + span {
+  opacity: 0.5;
+}
+
+/* Numbers drawn for the selected prize */
+
+#winner-chips {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.chip {
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+}
+
+.chip.cancelled {
+  color: var(--muted);
+}
+
+.chip.cancelled:not(.armed) span {
+  text-decoration: line-through;
+  text-decoration-color: var(--danger);
+  text-decoration-thickness: 1.5px;
+}
+
+.chip.armed {
+  background: rgba(255, 138, 128, 0.16);
+  color: var(--danger);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+}
+
+.check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--gold);
+}
+
+.check kbd {
+  margin-left: auto;
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    transform 0.05s ease;
+}
+
+button:hover:not(:disabled) {
+  background: var(--field-hover);
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* The main action: one flat block of gold. */
+button.primary {
+  height: 48px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--gold);
+  color: #1b1300;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+}
+
+button.primary:hover:not(:disabled) {
+  background: #ffd47f;
+}
+
+button.primary #draw-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.primary kbd {
+  background: rgba(40, 24, 0, 0.14);
+  color: rgba(27, 19, 0, 0.72);
+}
+
+button.quiet {
+  justify-content: flex-start;
+  height: 34px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--muted);
+}
+
+button.quiet:hover:not(:disabled) {
+  background: var(--field);
+  color: var(--ink);
+}
+
+#add-prize::before {
+  content: '+';
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+button.danger,
+button.danger:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+button.armed {
+  background: rgba(255, 138, 128, 0.16);
+  color: var(--danger);
+}
+
+#remove-prize {
+  margin: -4px -10px -6px;
+}
+
+kbd {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+#panel-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 11px 16px 13px;
+  border-top: 1px solid var(--hair);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+#panel-foot kbd:not(:first-child) {
+  margin-left: 8px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  #panel {
+    left: 12px;
+    right: 12px;
+    top: 12px;
+    width: auto;
+  }
+  #history {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #reveal.on #reveal-number,
+  #reveal.void #reveal-number::after,
+  #flash.on,
+  #board {
+    animation: none;
+  }
+  #panel {
+    transition: none;
+  }
+}

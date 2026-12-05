@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>Star Draw</title>
+  </head>
+  <body data-phase="idle">
+    <canvas id="stage" aria-label="A galaxy with one star for every number in the draw"></canvas>
+    <div id="vignette" aria-hidden="true"></div>
+    <div id="flash" aria-hidden="true"></div>
+
+    <!-- The winner on screen -->
+    <output id="reveal" aria-live="assertive">
+      <span id="reveal-number"></span>
+      <span id="reveal-caption"></span>
+    </output>
+
+    <!-- Every winner of one prize, large -->
+    <section id="board" aria-live="polite" hidden>
+      <h2 id="board-title"></h2>
+      <ol id="board-numbers"></ol>
+      <p id="board-note"></p>
+    </section>
+
+    <!-- Winners so far, by prize -->
+    <aside id="history" aria-label="Winners so far" hidden></aside>
+
+    <p id="notice" role="status"></p>
+
+    <form id="panel" autocomplete="off">
+      <header id="panel-head">
+        <span class="brand">Star Draw</span>
+        <span id="count"></span>
+      </header>
+
+      <section class="block">
+        <ol id="prize-list"></ol>
+        <button id="add-prize" type="button" class="quiet">Add a prize</button>
+      </section>
+
+      <section class="block actions">
+        <button id="draw" type="button" class="primary">
+          <span id="draw-label">Draw a winner</span> <kbd>Space</kbd>
+        </button>
+        <button id="void-current" type="button" class="danger" hidden>Cancel this winner <kbd>Del</kbd></button>
+      </section>
+
+      <details id="prize-details" open>
+        <summary>Prize settings</summary>
+        <div class="body">
+          <div class="name-row">
+            <label class="field"><span>Name</span><input id="prize-name" type="text" maxlength="40" /></label>
+            <label class="field"
+              ><span>Winners</span
+              ><input id="prize-count" type="number" inputmode="numeric" min="1" max="999" step="1"
+            /></label>
+          </div>
+
+          <div class="field">
+            <span id="pace-label">After the first winner</span>
+            <div class="segmented" role="radiogroup" aria-labelledby="pace-label">
+              <label><input type="radio" name="pace" value="full" /><span>Full show</span></label>
+              <label><input type="radio" name="pace" value="quick" /><span>On Space</span></label>
+              <label><input type="radio" name="pace" value="auto" /><span>By itself</span></label>
+            </div>
+            <p id="pace-help" class="help"></p>
+          </div>
+
+          <div class="field" id="winner-field" hidden>
+            <span>Drawn so far</span>
+            <ul id="winner-chips"></ul>
+            <p class="help">
+              Click a number to cancel it, for example when nobody claims it. The prize can then be drawn again, and the
+              cancelled number stays out of later draws.
+            </p>
+          </div>
+
+          <p id="prize-warning" class="error" hidden></p>
+          <button id="remove-prize" type="button" class="quiet danger">Remove this prize</button>
+        </div>
+      </details>
+
+      <details id="numbers-details">
+        <summary>Numbers <span id="numbers-summary"></span></summary>
+        <div class="body">
+          <div class="pair">
+            <label class="field"
+              ><span>From</span><input id="min" class="big" type="number" inputmode="numeric" step="1"
+            /></label>
+            <label class="field"
+              ><span>To</span><input id="max" class="big" type="number" inputmode="numeric" step="1"
+            /></label>
+          </div>
+          <p id="range-error" class="error" role="alert" hidden></p>
+          <label class="check"><input id="repeats" type="checkbox" /> A number can win more than one prize</label>
+        </div>
+      </details>
+
+      <details id="stage-details">
+        <summary>Stage and results</summary>
+        <div class="body">
+          <label class="check"><input id="history-toggle" type="checkbox" /> Show winners on stage <kbd>W</kbd></label>
+          <label class="check"><input id="numbers" type="checkbox" /> Show every star's number <kbd>N</kbd></label>
+          <div class="pair">
+            <button id="board-button" type="button"><span id="board-label">All winners</span> <kbd>B</kbd></button>
+            <button id="fullscreen" type="button"><span id="fullscreen-label">Full screen</span> <kbd>F</kbd></button>
+          </div>
+          <div class="pair">
+            <button id="export" type="button">Export CSV</button>
+            <button id="clear" type="button" class="danger">Clear results</button>
+          </div>
+        </div>
+      </details>
+
+      <footer id="panel-foot"><kbd>H</kbd> hides this panel <kbd>Esc</kbd> back to the stars</footer>
+    </form>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
