@@ -5,6 +5,38 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <title>Star Draw</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23080912'/%3E%3Cpath d='M16 4c1 7 5 11 12 12-7 1-11 5-12 12-1-7-5-11-12-12 7-1 11-5 12-12z' fill='%23ffc65a'/%3E%3C/svg%3E"
+    />
+    <!-- Just enough styling for the dark page and the "cannot start" message to look right before, or without, the real stylesheet. -->
+    <style>
+      html,
+      body {
+        background: #020308;
+      }
+      #failure {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 10;
+        padding: 12vh 8vw;
+        overflow: auto;
+        background: #020308;
+        color: #eef0fa;
+        font: 16px/1.6 system-ui, sans-serif;
+        text-align: center;
+      }
+      #failure[hidden] {
+        display: none;
+      }
+      /* Once the message is up, nothing behind it should be reachable. */
+      body.failed > :not(#failure) {
+        display: none;
+      }
+    </style>
   </head>
   <!--
     The English here is only what shows for an instant before the script runs.
@@ -207,6 +239,60 @@
 
       <footer id="panel-foot" data-i18n-html="foot"></footer>
     </form>
+
+    <!-- Shown instead of the stage when the app cannot start. The app fills it in its own language. -->
+    <div id="failure" role="alert" hidden>
+      <h1>Star Draw</h1>
+      <p></p>
+      <p></p>
+      <p></p>
+      <button type="button" hidden></button>
+    </div>
+
+    <script>
+      // Plain old JavaScript on purpose: this has to run in browsers too old for the app itself.
+      // If the app never takes over, say so in every language the app speaks.
+      (function () {
+        function couldNotStart() {
+          var box = document.getElementById('failure');
+          if (window.__starDrawRunning || !box || box.getAttribute('hidden') === null) return;
+          var lines = box.getElementsByTagName('p');
+          if (/^(file|data|blob):$/.test(location.protocol)) {
+            // Browsers refuse to run the app from a file opened straight from a folder.
+            lines[0].innerHTML =
+              'Star Draw cannot start from a file opened straight from a folder. Open it from a web address (http or https) instead.';
+            lines[1].innerHTML =
+              'Star Draw \u65e0\u6cd5\u901a\u8fc7\u76f4\u63a5\u6253\u5f00\u672c\u5730\u6587\u4ef6\u7684\u65b9\u5f0f\u8fd0\u884c\uff0c\u8bf7\u901a\u8fc7\u7f51\u5740\uff08http \u6216 https\uff09\u8bbf\u95ee\u3002';
+            lines[2].innerHTML =
+              'Star Draw no puede iniciarse desde un archivo abierto directamente desde una carpeta. \u00c1brelo desde una direcci\u00f3n web (http o https).';
+          } else {
+            lines[0].innerHTML =
+              'Star Draw could not start in this browser. It may be too old: please use a current version of Chrome, Edge, Firefox or Safari.';
+            lines[1].innerHTML =
+              'Star Draw \u65e0\u6cd5\u5728\u6b64\u6d4f\u89c8\u5668\u4e2d\u542f\u52a8\uff0c\u53ef\u80fd\u662f\u6d4f\u89c8\u5668\u7248\u672c\u8fc7\u65e7\u3002\u8bf7\u4f7f\u7528\u65b0\u7248 Chrome\u3001Edge\u3001Firefox \u6216 Safari\u3002';
+            lines[2].innerHTML =
+              'Star Draw no ha podido iniciarse en este navegador. Puede que sea demasiado antiguo: usa una versi\u00f3n actual de Chrome, Edge, Firefox o Safari.';
+          }
+          box.removeAttribute('hidden');
+          document.body.className += ' failed';
+        }
+        window.__starDrawCouldNotStart = couldNotStart;
+        // A browser that loads modules but cannot read the app's newer syntax, or cannot fetch the
+        // app at all, reports an error on the page or on the script instead of starting.
+        window.addEventListener(
+          'error',
+          function (event) {
+            var target = event.target;
+            if (target === window || (target && target.tagName === 'SCRIPT')) couldNotStart();
+          },
+          true
+        );
+      })();
+    </script>
+    <!-- Browsers from before modules existed skip the app and run this instead. -->
+    <script nomodule>
+      window.__starDrawCouldNotStart();
+    </script>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

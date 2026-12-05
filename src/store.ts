@@ -119,6 +119,35 @@ function cleanState(raw: unknown, base: State): State {
   };
 }
 
+/**
+ * Whether this browser window is storing what it is given. Private windows and
+ * full disks refuse, and the host has to know, because results would be gone
+ * when the page closes.
+ */
+export const storage = {
+  ok: true,
+  /** Called each time `ok` changes. */
+  onChange: null as ((ok: boolean) => void) | null,
+};
+
+function stored(ok: boolean): void {
+  if (storage.ok === ok) return;
+  storage.ok = ok;
+  storage.onChange?.(ok);
+}
+
+/** Try a write, so a window that cannot save is found before anything is drawn. */
+export function checkStorage(): boolean {
+  try {
+    localStorage.setItem('fancy-lottery/check', '1');
+    localStorage.removeItem('fancy-lottery/check');
+    stored(true);
+  } catch {
+    stored(false);
+  }
+  return storage.ok;
+}
+
 /** Everything survives a reload, so an accidental refresh mid-event loses nothing. */
 export function loadState(): State {
   const base = defaultState();
@@ -151,8 +180,10 @@ export function loadState(): State {
 export function saveState(s: State): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(s));
+    stored(true);
   } catch {
-    // Private windows can refuse storage; the show still runs.
+    // Private windows can refuse storage; the show still runs, and the host is told.
+    stored(false);
   }
 }
 

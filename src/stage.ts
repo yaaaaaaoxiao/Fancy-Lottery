@@ -15,9 +15,54 @@ export const BLOOM_BASE = 0.5;
 const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
 
 // ---------------------------------------------------------------------------
-// The nebula. It never changes, so it is painted once into a cube map with an
-// expensive shader and then just looked up every frame.
+// Two pictures never change: the nebula all around, and the spiral of dust in
+// the galaxy's plane. Both come from expensive noise, so each is painted once
+// into a texture and then just looked up every frame.
 // ---------------------------------------------------------------------------
+
+/** Side of the square pieces the one-off paintings are done in, in pixels. */
+const TILE = 512;
+/** Side of the dust picture. */
+const DISC_SIZE = 2048;
+
+const DISC_BAKE_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = position.xy;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}`;
+
+// A faint spiral of dust. It gives the scatter of stars a body, and turns with them.
+const DISC_BAKE_FRAG = /* glsl */ `
+varying vec2 vUv;
+${NOISE}
+void main() {
+  float r = length(vUv);
+  if (r > 1.0) {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+  // atan is undefined at the exact centre, and one bad pixel would spread through the glow pass.
+  float angle = r > 1e-4 ? atan(vUv.y, vUv.x) : 0.0;
+  // Two logarithmic arms, broken up by noise so they read as dust rather than stripes.
+  float swirl = angle + 2.7 * log(r + 0.05);
+  float cloud = fbm(vec3(vUv * 4.2, 1.7));
+  float fine = fbm(vec3(vUv * 12.0, 6.1));
+  float arms = pow(max(0.5 + 0.5 * cos(2.0 * swirl + (cloud - 0.5) * 2.4), 0.0), 1.8);
+  float body = exp(-r * 3.0);
+  float density = body * (0.22 + 1.5 * arms * cloud) * (0.45 + 1.1 * fine);
+  density *= smoothstep(1.0, 0.5, r);
+  // Dark lanes along the inside of the arms.
+  density *= 1.0 - 0.55 * smoothstep(0.55, 0.8, fbm(vec3(vUv * 7.0, 11.3))) * arms;
+
+  vec3 inner = vec3(1.0, 0.82, 0.72);
+  vec3 mid = vec3(0.50, 0.32, 0.95);
+  vec3 outer = vec3(0.14, 0.34, 0.90);
+  vec3 col = mix(inner, mid, smoothstep(0.02, 0.26, r));
+  col = mix(col, outer, smoothstep(0.22, 0.75, r));
+  float core = exp(-r * r * 170.0);
+  gl_FragColor = vec4(max(col * density * 0.17 + inner * core * 0.07, 0.0), 1.0);
+}`;
 
 const NEBULA_VERT = /* glsl */ `
 varying vec3 vDir;
@@ -240,6 +285,20 @@ export function makeDustMaterial(color: THREE.ColorRepresentation): THREE.Shader
   });
 }
 
+/** One piece of a one-off painting: a square of one face of one texture. */
+interface Tile {
+  target: THREE.WebGLRenderTarget;
+  /** Face of a cube map, 0 for a flat picture. */
+  face: number;
+  scene: THREE.Scene;
+  camera: THREE.Camera;
+  x: number;
+  y: number;
+  size: number;
+  /** The last piece of its picture. */
+  last: boolean;
+}
+
 /** Renderer, camera, glow post-processing, and everything that is not a numbered star. */
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
@@ -253,6 +312,29 @@ export class Stage {
   /** True while nothing is happening on stage. Shooting stars only cross a calm sky. */
   calm = true;
   pixelRatio = 1;
+  /** False while the sky is still being painted, at startup and after the graphics come back. */
+  ready = false;
+  /** The spiral of dust in the galaxy's plane, painted once and shared with every star field. */
+  readonly discTexture: THREE.Texture;
+
+  /** Called when the stage becomes ready to show, and when it stops being ready. */
+  onReady: ((ready: boolean) => void) | null = null;
+  /** Called when the drawing resolution changes, so point sizes elsewhere can follow. */
+  onPixelRatio: ((pixelRatio: number) => void) | null = null;
+  /** Called when the browser takes the graphics away, and when it gives them back. */
+  onContext: ((state: 'lost' | 'restored') => void) | null = null;
+
+  /** Share of the display's own resolution that is drawn, 1 = all of it. Lowered on slow machines. */
+  private quality = 1;
+  /** Set when the canvas size or the resolution has changed; applied once at the next frame. */
+  private dirty = true;
+  private lost = false;
+  /** When the previous frame was asked for, to know how far apart frames really are. */
+  private lastFrame = 0;
+  private tiles: Tile[] = [];
+  private nextTile = 0;
+  /** One pixel in the paintings' own number format (16-bit floats). */
+  private probe = new Uint16Array(4);
 
   private composer: EffectComposer;
   private skyMat: THREE.ShaderMaterial;
@@ -272,6 +354,9 @@ export class Stage {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: false,
+      // Nothing here is hidden behind anything else: every layer adds its light to the one below.
+      depth: false,
+      stencil: false,
       powerPreference: 'high-performance',
     });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -279,11 +364,13 @@ export class Stage {
     this.renderer.setClearColor(0x000000, 1);
 
     // Sky
+    const nebula = this.planNebula();
+    this.discTexture = this.planDisc();
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT,
       fragmentShader: SKY_FRAG,
       uniforms: {
-        uNebula: { value: this.bakeNebula() },
+        uNebula: { value: nebula },
         uTime: { value: 0 },
         uDim: { value: 1 },
         uPixel: { value: 0.001 },
@@ -374,25 +461,65 @@ export class Stage {
     this.burst.renderOrder = 10;
     this.scene.add(this.burst);
 
-    // Glow
-    this.composer = new EffectComposer(this.renderer);
+    // Glow. The buffers carry no depth, for the same reason the canvas does not.
+    this.composer = new EffectComposer(
+      this.renderer,
+      new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }),
+    );
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), BLOOM_BASE, 0.55, 0.3);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
 
     this.resize();
-    window.addEventListener('resize', () => this.resize());
+    // Dragging a window edge fires many resize events a second, and each one would rebuild
+    // every glow buffer. They are noted here and applied once, at the next frame.
+    window.addEventListener('resize', () => (this.dirty = true));
+    this.watchDisplay();
+
+    // The browser can take the graphics away at any time, for example when a laptop switches
+    // graphics cards. The library rebuilds its own objects when they come back; the two
+    // paintings exist only on the graphics card, so they are painted again.
+    canvas.addEventListener('webglcontextlost', () => {
+      this.lost = true;
+      this.setReady(false);
+      this.onContext?.('lost');
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.lost = false;
+      this.dirty = true;
+      this.nextTile = 0;
+      this.onContext?.('restored');
+    });
   }
 
-  /** Paint the nebula once into a cube map. */
-  private bakeNebula(): THREE.CubeTexture {
-    const size = Math.min(2048, this.renderer.capabilities.maxCubemapSize);
+  /** Moving the window to a display with a different pixel density fires no resize event. */
+  private watchDisplay(): void {
+    window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener(
+      'change',
+      () => {
+        this.dirty = true;
+        this.watchDisplay();
+      },
+      { once: true },
+    );
+  }
+
+  /** Line up the pieces of the nebula painting: a cube map all around the stage. */
+  private planNebula(): THREE.CubeTexture {
+    // Sharp enough for this display at full screen, and no larger: on a small
+    // laptop that is close to half the work and half the memory.
+    const tallest =
+      Math.max(window.screen?.height ?? 0, window.innerHeight) * Math.min(window.devicePixelRatio || 1, 2);
+    const limit = Math.floor(Math.min(2048, this.renderer.capabilities.maxCubemapSize) / TILE) * TILE;
+    const size = THREE.MathUtils.clamp(Math.ceil((tallest * 1.9) / TILE) * TILE, Math.min(1024, limit), limit);
+
     const target = new THREE.WebGLCubeRenderTarget(size, {
       type: THREE.HalfFloatType,
       generateMipmaps: false,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
+      depthBuffer: false,
     });
     const material = new THREE.ShaderMaterial({
       vertexShader: NEBULA_VERT,
@@ -401,19 +528,107 @@ export class Stage {
       depthWrite: false,
       depthTest: false,
     });
-    const box = new THREE.BoxGeometry(20, 20, 20);
     const scene = new THREE.Scene();
-    scene.add(new THREE.Mesh(box, material));
-    new THREE.CubeCamera(0.1, 100, target).update(this.renderer, scene);
-    box.dispose();
-    material.dispose();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(20, 20, 20), material));
+    // One camera per face of the cube, set up the way the library's own cube rendering does it.
+    const rig = new THREE.CubeCamera(0.1, 100, target);
+    rig.coordinateSystem = this.renderer.coordinateSystem;
+    rig.updateCoordinateSystem();
+    rig.updateMatrixWorld();
+    for (let face = 0; face < 6; face++) {
+      this.planTiles(target, face, scene, rig.children[face] as THREE.Camera, size);
+    }
     return target.texture;
   }
 
-  resize(): void {
+  /** Line up the pieces of the dust painting: one flat picture. */
+  private planDisc(): THREE.Texture {
+    const size = Math.min(DISC_SIZE, Math.floor(this.renderer.capabilities.maxTextureSize / TILE) * TILE);
+    const target = new THREE.WebGLRenderTarget(size, size, {
+      type: THREE.HalfFloatType,
+      // Seen at a shallow angle and from far away, so it needs the smaller copies to stay smooth.
+      generateMipmaps: true,
+      minFilter: THREE.LinearMipmapLinearFilter,
+      magFilter: THREE.LinearFilter,
+      anisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+      depthBuffer: false,
+    });
+    const scene = new THREE.Scene();
+    const quad = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      new THREE.ShaderMaterial({
+        vertexShader: DISC_BAKE_VERT,
+        fragmentShader: DISC_BAKE_FRAG,
+        depthWrite: false,
+        depthTest: false,
+      }),
+    );
+    quad.frustumCulled = false;
+    scene.add(quad);
+    this.planTiles(target, 0, scene, new THREE.Camera(), size);
+    return target.texture;
+  }
+
+  private planTiles(
+    target: THREE.WebGLRenderTarget,
+    face: number,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    size: number,
+  ): void {
+    for (let y = 0; y < size; y += TILE) {
+      for (let x = 0; x < size; x += TILE) {
+        this.tiles.push({ target, face, scene, camera, x, y, size: Math.min(TILE, size - x, size - y), last: false });
+      }
+    }
+    this.tiles[this.tiles.length - 1].last = true;
+  }
+
+  /**
+   * Paint as many pieces as fit in a few milliseconds. Painting everything in
+   * one go froze the page for the whole time it took, which is seconds on a
+   * weak graphics chip and long enough for the browser to give up on it.
+   */
+  private paint(budgetMs: number): void {
+    const r = this.renderer;
+    const started = performance.now();
+    while (this.nextTile < this.tiles.length) {
+      const t = this.tiles[this.nextTile++];
+      t.target.scissorTest = true;
+      t.target.scissor.set(t.x, t.y, t.size, t.size);
+      // The smaller copies of a picture are made once, after its last piece.
+      t.target.texture.mipmapsAutoUpdate = t.last;
+      r.setRenderTarget(t.target, t.face);
+      r.render(t.scene, t.camera);
+      r.setRenderTarget(null);
+      // Drawing calls return at once and the graphics card works on afterwards. Reading a pixel
+      // of the piece back is the one call that waits for it, which is what makes the clock mean
+      // anything. It has to be a pixel of this piece: reading elsewhere does not wait for it.
+      r.readRenderTargetPixels(t.target, t.x, t.y, 1, 1, this.probe, t.face);
+      if (performance.now() - started > budgetMs) break;
+    }
+    if (this.nextTile >= this.tiles.length) this.setReady(true);
+  }
+
+  private setReady(ready: boolean): void {
+    if (this.ready === ready) return;
+    this.ready = ready;
+    this.onReady?.(ready);
+  }
+
+  /** Draw a share of the display's resolution: 1 is all of it, 0.5 half as many pixels each way. */
+  setQuality(quality: number): void {
+    if (quality === this.quality) return;
+    this.quality = quality;
+    this.dirty = true;
+  }
+
+  private resize(): void {
+    this.dirty = false;
     const w = Math.max(1, this.canvas.clientWidth);
     const h = Math.max(1, this.canvas.clientHeight);
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const before = this.pixelRatio;
+    this.pixelRatio = Math.max(0.5, Math.min(window.devicePixelRatio || 1, 2) * this.quality);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(w, h, false);
     this.composer.setPixelRatio(this.pixelRatio);
@@ -424,6 +639,7 @@ export class Stage {
     this.farMat.uniforms.uPixelRatio.value = this.pixelRatio;
     this.skyMat.uniforms.uPixel.value = (2 * TAN_HALF_FOV) / (h * this.pixelRatio);
     this.burstMat.uniforms.uScale.value = (h * this.pixelRatio) / (2 * TAN_HALF_FOV);
+    if (this.pixelRatio !== before) this.onPixelRatio?.(this.pixelRatio);
   }
 
   fireBurst(origin: THREE.Vector3): void {
@@ -485,6 +701,18 @@ export class Stage {
   }
 
   render(dt: number, time: number): void {
+    const now = performance.now();
+    const gap = this.lastFrame ? now - this.lastFrame : 0;
+    this.lastFrame = now;
+    if (this.lost) return;
+    if (this.dirty) this.resize();
+    if (!this.ready) {
+      // Paint for 12 ms a frame so the page stays lively. When frames are far apart anyway
+      // (a slow machine, a browser saving power), spend up to half the gap, or the sky would
+      // take that many slow frames to appear.
+      this.paint(Math.min(250, Math.max(12, gap * 0.5)));
+      return;
+    }
     this.skyMat.uniforms.uTime.value = time;
     this.skyMat.uniforms.uDim.value = this.ambient;
     this.farMat.uniforms.uTime.value = time;

@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { seeded } from './rng';
-import { NOISE } from './glsl';
 import { GALAXY_RADIUS, makeDustMaterial } from './stage';
 
 /** The most numbers one sky can hold; beyond this the stars get too small to tell apart. */
@@ -11,7 +10,7 @@ attribute vec3 aOffset;
 attribute float aSeed;
 attribute vec3 aColor;
 attribute float aSize;
-attribute vec3 aFx; // x: flare 0..n, y: dim 0..1, z: has already won
+attribute vec4 aFx; // x: flare 0..n, y: dim 0..1, z: has already won, w: label allowed
 uniform float uTime;
 varying vec2 vUv;
 varying vec3 vColor;
@@ -52,25 +51,33 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }`;
 
+// Labels read the same per-star data as the stars, so there is one upload a
+// frame, and work out their own opacity. A label with nothing to show is moved
+// off screen, so the graphics card does no pixel work for it at all.
 const LABEL_VERT = /* glsl */ `
 attribute vec3 aOffset;
 attribute vec2 aCell;
-attribute float aAlpha;
-attribute float aWon;
-attribute float aFlare;
+attribute vec4 aFx; // x: flare, y: dim, z: has already won, w: label allowed
 uniform vec2 uGrid;
 uniform float uSize;
+uniform float uBase; // opacity of labels that are not flaring ("show every number")
 varying vec2 vUv;
 varying float vAlpha;
 varying float vWon;
 void main() {
-  vec4 mv = modelViewMatrix * vec4(aOffset, 1.0);
-  float s = uSize * (1.0 + aAlpha * 0.35);
-  mv.xy += vec2(position.x * 2.0, position.y - 1.05 - min(aFlare, 1.5) * 0.55) * s;
-  gl_Position = projectionMatrix * mv;
+  float flare = aFx.x;
+  float alpha = max(uBase * aFx.y, min(1.0, max(0.0, flare - 0.4) * 2.2)) * aFx.w;
+  vAlpha = alpha;
+  vWon = aFx.z;
   vUv = vec2((aCell.x + uv.x) / uGrid.x, 1.0 - (aCell.y + 1.0 - uv.y) / uGrid.y);
-  vAlpha = aAlpha;
-  vWon = aWon;
+  if (alpha < 0.004) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  vec4 mv = modelViewMatrix * vec4(aOffset, 1.0);
+  float s = uSize * (1.0 + alpha * 0.35);
+  mv.xy += vec2(position.x * 2.0, position.y - 1.05 - min(flare, 1.5) * 0.55) * s;
+  gl_Position = projectionMatrix * mv;
 }`;
 
 const LABEL_FRAG = /* glsl */ `
@@ -79,51 +86,30 @@ varying vec2 vUv;
 varying float vAlpha;
 varying float vWon;
 void main() {
-  float a = texture2D(uAtlas, vUv).a * vAlpha;
+  float a = texture2D(uAtlas, vUv).r * vAlpha;
   if (a < 0.004) discard;
   vec3 col = mix(vec3(0.86, 0.91, 1.0), vec3(1.0, 0.78, 0.36), vWon);
   gl_FragColor = vec4(col * a * 0.95, 1.0);
 }`;
 
-// A faint spiral of dust lying in the galaxy's plane. It gives the scatter of
-// stars a body, and turns with them.
+// The spiral of dust lying in the galaxy's plane. The picture itself is painted
+// once by the stage; here it is only laid flat and turned with the stars.
 const DISC_SPAN = GALAXY_RADIUS * 2.7;
 
 const DISC_VERT = /* glsl */ `
 varying vec2 vUv;
 void main() {
-  vUv = position.xy * 2.0;
+  vUv = position.xy + 0.5;
   vec3 p = vec3(position.x, 0.0, position.y) * ${DISC_SPAN.toFixed(1)};
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }`;
 
 const DISC_FRAG = /* glsl */ `
+uniform sampler2D uDisc;
 uniform float uDim;
 varying vec2 vUv;
-${NOISE}
 void main() {
-  float r = length(vUv);
-  if (r > 1.0) discard;
-  // atan is undefined at the exact centre, and one bad pixel would spread through the glow pass.
-  float angle = r > 1e-4 ? atan(vUv.y, vUv.x) : 0.0;
-  // Two logarithmic arms, broken up by noise so they read as dust rather than stripes.
-  float swirl = angle + 2.7 * log(r + 0.05);
-  float cloud = fbm(vec3(vUv * 4.2, 1.7));
-  float fine = fbm(vec3(vUv * 12.0, 6.1));
-  float arms = pow(max(0.5 + 0.5 * cos(2.0 * swirl + (cloud - 0.5) * 2.4), 0.0), 1.8);
-  float body = exp(-r * 3.0);
-  float density = body * (0.22 + 1.5 * arms * cloud) * (0.45 + 1.1 * fine);
-  density *= smoothstep(1.0, 0.5, r);
-  // Dark lanes along the inside of the arms.
-  density *= 1.0 - 0.55 * smoothstep(0.55, 0.8, fbm(vec3(vUv * 7.0, 11.3))) * arms;
-
-  vec3 inner = vec3(1.0, 0.82, 0.72);
-  vec3 mid = vec3(0.50, 0.32, 0.95);
-  vec3 outer = vec3(0.14, 0.34, 0.90);
-  vec3 col = mix(inner, mid, smoothstep(0.02, 0.26, r));
-  col = mix(col, outer, smoothstep(0.22, 0.75, r));
-  float core = exp(-r * r * 170.0);
-  gl_FragColor = vec4(max((col * density * 0.17 + inner * core * 0.07) * uDim, 0.0), 1.0);
+  gl_FragColor = vec4(texture2D(uDisc, vUv).rgb * uDim, 1.0);
 }`;
 
 const CELL_W = 128;
@@ -162,10 +148,8 @@ export class StarField {
   readonly starSize: number;
 
   private dim: Float32Array;
+  /** Flare, dim, won and label mask of every star, sent to the graphics card once a frame. */
   private fx: THREE.InstancedBufferAttribute;
-  private labelAlpha: THREE.InstancedBufferAttribute;
-  private labelWon: THREE.InstancedBufferAttribute;
-  private labelFlare: THREE.InstancedBufferAttribute;
   private starMat: THREE.ShaderMaterial;
   private labelMat: THREE.ShaderMaterial;
   private dustMat: THREE.ShaderMaterial;
@@ -177,6 +161,8 @@ export class StarField {
     readonly min: number,
     readonly count: number,
     pixelRatio: number,
+    /** The dust picture painted by the stage. It belongs to the stage and outlives this field. */
+    discTexture: THREE.Texture,
   ) {
     const n = count;
     const rand = seeded(min * 7919 + count * 104729 + 17);
@@ -259,11 +245,13 @@ export class StarField {
     const starGeo = new THREE.InstancedBufferGeometry();
     starGeo.index = quad.index;
     starGeo.setAttribute('position', quad.getAttribute('position'));
-    starGeo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(this.positions, 3));
+    // Stars and labels share the position and per-frame buffers.
+    const offsets = new THREE.InstancedBufferAttribute(this.positions, 3);
+    starGeo.setAttribute('aOffset', offsets);
     starGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
     starGeo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colors, 3));
     starGeo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 1));
-    this.fx = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
+    this.fx = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
     this.fx.setUsage(THREE.DynamicDrawUsage);
     starGeo.setAttribute('aFx', this.fx);
     starGeo.instanceCount = n;
@@ -283,7 +271,10 @@ export class StarField {
     const canvas = document.createElement('canvas');
     canvas.width = cols * CELL_W;
     canvas.height = rows * CELL_H;
-    const ctx = canvas.getContext('2d')!;
+    // White on black: only the brightness is kept, as a one-channel texture a quarter the size.
+    const ctx = canvas.getContext('2d', { alpha: false })!;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -305,6 +296,7 @@ export class StarField {
       cells[i * 2 + 1] = cy;
     }
     this.atlas = new THREE.CanvasTexture(canvas);
+    this.atlas.format = THREE.RedFormat;
     this.atlas.colorSpace = THREE.NoColorSpace;
     this.atlas.generateMipmaps = true;
     this.atlas.minFilter = THREE.LinearMipmapLinearFilter;
@@ -315,17 +307,9 @@ export class StarField {
     labelGeo.index = quad.index;
     labelGeo.setAttribute('position', quad.getAttribute('position'));
     labelGeo.setAttribute('uv', quad.getAttribute('uv'));
-    labelGeo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(this.positions, 3));
+    labelGeo.setAttribute('aOffset', offsets);
     labelGeo.setAttribute('aCell', new THREE.InstancedBufferAttribute(cells, 2));
-    this.labelAlpha = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
-    this.labelAlpha.setUsage(THREE.DynamicDrawUsage);
-    labelGeo.setAttribute('aAlpha', this.labelAlpha);
-    this.labelWon = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
-    this.labelWon.setUsage(THREE.DynamicDrawUsage);
-    labelGeo.setAttribute('aWon', this.labelWon);
-    this.labelFlare = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
-    this.labelFlare.setUsage(THREE.DynamicDrawUsage);
-    labelGeo.setAttribute('aFlare', this.labelFlare);
+    labelGeo.setAttribute('aFx', this.fx);
     labelGeo.instanceCount = n;
     this.labelMat = new THREE.ShaderMaterial({
       vertexShader: LABEL_VERT,
@@ -334,6 +318,7 @@ export class StarField {
         uAtlas: { value: this.atlas },
         uGrid: { value: new THREE.Vector2(cols, rows) },
         uSize: { value: 0.85 * scale },
+        uBase: { value: 0 },
       },
       ...additive,
     });
@@ -370,7 +355,7 @@ export class StarField {
     this.glowMat = new THREE.ShaderMaterial({
       vertexShader: DISC_VERT,
       fragmentShader: DISC_FRAG,
-      uniforms: { uDim: { value: 1 } },
+      uniforms: { uDisc: { value: discTexture }, uDim: { value: 1 } },
       side: THREE.DoubleSide,
       ...additive,
     });
@@ -415,23 +400,15 @@ export class StarField {
     const fade = Math.exp(-dt / 0.24);
     const ease = 1 - Math.exp(-dt * 5);
     const fx = this.fx.array as Float32Array;
-    const la = this.labelAlpha.array as Float32Array;
-    const lw = this.labelWon.array as Float32Array;
-    const lf = this.labelFlare.array as Float32Array;
-    for (let i = 0; i < n; i++) {
-      const f = (this.flare[i] *= fade);
-      const d = (this.dim[i] += (this.dimTarget[i] - this.dim[i]) * ease);
-      fx[i * 3] = f;
-      fx[i * 3 + 1] = d;
-      fx[i * 3 + 2] = this.won[i];
-      la[i] = Math.max(this.baseLabel * d, Math.min(1, Math.max(0, f - 0.4) * 2.2)) * this.labelMask[i];
-      lw[i] = this.won[i];
-      lf[i] = f;
+    const { flare, dim, dimTarget, won, labelMask } = this;
+    for (let i = 0, o = 0; i < n; i++, o += 4) {
+      fx[o] = flare[i] *= fade;
+      fx[o + 1] = dim[i] += (dimTarget[i] - dim[i]) * ease;
+      fx[o + 2] = won[i];
+      fx[o + 3] = labelMask[i];
     }
     this.fx.needsUpdate = true;
-    this.labelAlpha.needsUpdate = true;
-    this.labelWon.needsUpdate = true;
-    this.labelFlare.needsUpdate = true;
+    this.labelMat.uniforms.uBase.value = this.baseLabel;
     this.starMat.uniforms.uTime.value = time;
     this.dustMat.uniforms.uTime.value = time;
     this.dustMat.uniforms.uDim.value = this.ambient;

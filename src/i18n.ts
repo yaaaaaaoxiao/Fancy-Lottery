@@ -73,9 +73,13 @@ const en = {
   range: (min: number, max: number) => `${min} to ${max}`,
   prizeShort: (need: number, free: number) =>
     `These prizes still need ${fmt(need)} ${need === 1 ? 'winner' : 'winners'}, but only ${fmt(free)} ${free === 1 ? 'number' : 'numbers'} can still be drawn.`,
-  resultsNone: 'Nothing has been drawn yet. Results are saved in this browser as they are drawn.',
-  resultsSome: (won: number, cancelled: number) =>
-    `${fmt(won)} ${won === 1 ? 'winner' : 'winners'} so far${cancelled ? `, ${fmt(cancelled)} cancelled` : ''}. Saved in this browser.`,
+  /** `saved` is false when this browser window refuses to store anything. */
+  resultsNone: (saved: boolean) =>
+    'Nothing has been drawn yet. ' +
+    (saved ? 'Results are saved in this browser as they are drawn.' : 'This browser window cannot save results.'),
+  resultsSome: (won: number, cancelled: number, saved: boolean) =>
+    `${fmt(won)} ${won === 1 ? 'winner' : 'winners'} so far${cancelled ? `, ${fmt(cancelled)} cancelled` : ''}. ` +
+    (saved ? 'Saved in this browser.' : 'Not saved: this browser window cannot store them.'),
 
   // The main button
   hideWinners: 'Hide winners',
@@ -136,6 +140,23 @@ const en = {
   backToCopy: (when: string, kept: boolean) =>
     `Back to the copy from ${when}.` + (kept ? ' What was here before is saved under History.' : ''),
   fullscreenBlocked: 'This browser blocked full screen.',
+  notSaved:
+    'This browser window cannot save results, for example in private mode. Export them before closing the page.',
+  graphicsLost: 'The graphics stopped for a moment. Bringing them back…',
+  graphicsBack: 'The graphics are back.',
+  graphicsGone: (saved: boolean) =>
+    'The graphics did not come back. Reload the page.' + (saved ? ' The results so far are saved.' : ''),
+  slowMachine:
+    'This computer is struggling to draw the stage smoothly, so the picture has been simplified. Closing other apps or using a smaller window may help.',
+
+  // ----- When the app cannot start -----
+  failTitle: 'Star Draw cannot start in this browser',
+  failGraphics: 'The stage is drawn with WebGL2 graphics, and this browser could not start them.',
+  failTips:
+    'Try a current version of Chrome, Edge, Firefox or Safari. If the browser is already current, turn on hardware acceleration in its settings, or use another computer.',
+  failCrashTitle: 'Star Draw could not start',
+  failCrash: 'Something went wrong while starting. Reloading the page usually fixes it.',
+  reload: 'Reload',
   winnersListOn: 'The winners list is on.',
   winnersListOff: 'The winners list is off. Press W to bring it back.',
   panelStaysHidden: 'The panel now stays hidden. Press H to allow it again.',
@@ -213,9 +234,11 @@ const zh: Dict = {
   countLeft: (free, total) => `还剩 ${fmt(free)} 个号码（共 ${fmt(total)} 个）`,
   range: (min, max) => `${min} 至 ${max}`,
   prizeShort: (need, free) => `这些奖项还需要 ${fmt(need)} 位中奖者，但只剩 ${fmt(free)} 个号码可抽。`,
-  resultsNone: '还没有抽奖结果。抽出的结果会即时保存在本浏览器中。',
-  resultsSome: (won, cancelled) =>
-    `目前共 ${fmt(won)} 位中奖者${cancelled ? `，${fmt(cancelled)} 个号码已作废` : ''}。已保存在本浏览器中。`,
+  resultsNone: (saved) =>
+    '还没有抽奖结果。' + (saved ? '抽出的结果会即时保存在本浏览器中。' : '注意：此浏览器窗口无法保存结果。'),
+  resultsSome: (won, cancelled, saved) =>
+    `目前共 ${fmt(won)} 位中奖者${cancelled ? `，${fmt(cancelled)} 个号码已作废` : ''}。` +
+    (saved ? '已保存在本浏览器中。' : '未保存：此浏览器窗口无法存储结果。'),
 
   hideWinners: '收起榜单',
   addPrizeFirst: '请先添加奖项',
@@ -266,6 +289,18 @@ const zh: Dict = {
   everythingReset: (kept) => '已全部重置。' + (kept ? '此前的内容已保存到历史记录。' : ''),
   backToCopy: (when, kept) => `已恢复到 ${when} 的备份。` + (kept ? '此前的内容已保存到历史记录。' : ''),
   fullscreenBlocked: '浏览器阻止了全屏显示。',
+  notSaved: '此浏览器窗口无法保存结果（例如处于无痕模式）。关闭页面前请先导出结果。',
+  graphicsLost: '画面暂时中断，正在恢复…',
+  graphicsBack: '画面已恢复。',
+  graphicsGone: (saved) => '画面未能恢复，请重新加载页面。' + (saved ? '已抽出的结果不会丢失。' : ''),
+  slowMachine: '这台电脑运行舞台画面比较吃力，已自动降低画质。关闭其他应用或缩小窗口可能会有帮助。',
+
+  failTitle: 'Star Draw 无法在此浏览器中启动',
+  failGraphics: '舞台画面需要 WebGL2 图形功能，但此浏览器无法启用。',
+  failTips: '请使用新版 Chrome、Edge、Firefox 或 Safari。如果浏览器已是最新版本，请在浏览器设置中开启硬件加速，或换一台电脑再试。',
+  failCrashTitle: 'Star Draw 未能启动',
+  failCrash: '启动时出了点问题，重新加载页面通常可以解决。',
+  reload: '重新加载',
   winnersListOn: '已显示中奖名单。',
   winnersListOff: '已隐藏中奖名单。按 W 可重新显示。',
   panelStaysHidden: '面板将保持隐藏。再按 H 可恢复。',
@@ -347,9 +382,14 @@ const es: Dict = {
   range: (min, max) => `${min} a ${max}`,
   prizeShort: (need, free) =>
     `Estos premios aún necesitan ${s(need, 'ganador', 'ganadores')}, pero solo ${free === 1 ? 'queda' : 'quedan'} ${s(free, 'número', 'números')} por sortear.`,
-  resultsNone: 'Aún no se ha sorteado nada. Los resultados se guardan en este navegador a medida que se sortean.',
-  resultsSome: (won, cancelled) =>
-    `${s(won, 'ganador', 'ganadores')} hasta ahora${cancelled ? `, ${s(cancelled, 'anulado', 'anulados')}` : ''}. Guardados en este navegador.`,
+  resultsNone: (saved) =>
+    'Aún no se ha sorteado nada. ' +
+    (saved
+      ? 'Los resultados se guardan en este navegador a medida que se sortean.'
+      : 'Esta ventana del navegador no puede guardar los resultados.'),
+  resultsSome: (won, cancelled, saved) =>
+    `${s(won, 'ganador', 'ganadores')} hasta ahora${cancelled ? `, ${s(cancelled, 'anulado', 'anulados')}` : ''}. ` +
+    (saved ? 'Guardados en este navegador.' : 'Sin guardar: esta ventana del navegador no puede almacenarlos.'),
 
   hideWinners: 'Ocultar ganadores',
   addPrizeFirst: 'Primero añade un premio',
@@ -404,6 +444,22 @@ const es: Dict = {
   backToCopy: (when, kept) =>
     `Se ha restaurado la copia del ${when}.` + (kept ? ' Lo que había antes se ha guardado en el Historial.' : ''),
   fullscreenBlocked: 'El navegador ha bloqueado la pantalla completa.',
+  notSaved:
+    'Esta ventana del navegador no puede guardar los resultados, por ejemplo en modo privado. Expórtalos antes de cerrar la página.',
+  graphicsLost: 'Los gráficos se han detenido un momento. Recuperándolos…',
+  graphicsBack: 'Los gráficos han vuelto.',
+  graphicsGone: (saved) =>
+    'Los gráficos no han vuelto. Recarga la página.' + (saved ? ' Los resultados ya sorteados están guardados.' : ''),
+  slowMachine:
+    'A este equipo le cuesta dibujar el escenario con fluidez, así que se ha simplificado la imagen. Cerrar otras aplicaciones o reducir la ventana puede ayudar.',
+
+  failTitle: 'Star Draw no puede iniciarse en este navegador',
+  failGraphics: 'El escenario se dibuja con gráficos WebGL2, y este navegador no ha podido iniciarlos.',
+  failTips:
+    'Prueba con una versión actual de Chrome, Edge, Firefox o Safari. Si el navegador ya está actualizado, activa la aceleración de hardware en sus ajustes o usa otro equipo.',
+  failCrashTitle: 'Star Draw no ha podido iniciarse',
+  failCrash: 'Algo ha fallado al iniciar. Recargar la página suele solucionarlo.',
+  reload: 'Recargar',
   winnersListOn: 'La lista de ganadores está visible.',
   winnersListOff: 'La lista de ganadores está oculta. Presiona W para volver a mostrarla.',
   panelStaysHidden: 'El panel permanecerá oculto. Presiona H para volver a permitirlo.',
