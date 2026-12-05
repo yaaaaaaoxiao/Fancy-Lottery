@@ -1,3 +1,5 @@
+import { L } from './i18n';
+
 /**
  * How a prize moves from one winner to the next.
  * - full:  every winner gets the whole show.
@@ -44,14 +46,12 @@ const KEY = 'fancy-lottery/v2';
 const OLD_KEY = 'fancy-lottery/v1';
 export const MAX_WINNERS = 999;
 
-const ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth'];
-
+/** The first built-in name not taken yet, in the language in use. */
 export function suggestName(existing: Prize[]): string {
-  for (const o of ORDINALS) {
-    const name = `${o} prize`;
+  for (const name of L.defaultNames) {
     if (!existing.some((p) => p.name === name)) return name;
   }
-  return `Prize ${existing.length + 1}`;
+  return L.prizeN(existing.length + 1);
 }
 
 export function newPrize(name: string, count = 1, pace: Pace = 'full'): Prize {
@@ -64,7 +64,7 @@ export function newPrize(name: string, count = 1, pace: Pace = 'full'): Prize {
 
 /** A brand-new setup: one prize, numbers 1 to 600, nothing drawn. */
 export function defaultState(): State {
-  const first = newPrize('First prize');
+  const first = newPrize(L.defaultNames[0]);
   return {
     min: 1,
     max: 600,
@@ -91,7 +91,7 @@ function cleanPrize(raw: unknown): Prize | null {
   const count = isInt(p.count) ? p.count : 1;
   return {
     id: typeof p.id === 'string' && p.id ? p.id : newPrize('').id,
-    name: typeof p.name === 'string' && p.name.trim() ? p.name : 'Prize',
+    name: typeof p.name === 'string' && p.name.trim() ? p.name : L.fallbackName,
     count: Math.min(MAX_WINNERS, Math.max(1, count, winners.length)),
     pace: p.pace === 'quick' || p.pace === 'auto' ? p.pace : 'full',
     winners,
@@ -137,7 +137,7 @@ export function loadState(): State {
       base.allowRepeats = !!o.allowRepeats;
       const winners = Array.isArray(o.winners) ? o.winners.filter(isInt) : [];
       if (winners.length) {
-        const earlier = newPrize('Earlier draws', winners.length);
+        const earlier = newPrize(L.earlierDraws, winners.length);
         earlier.winners = winners.map((n) => ({ n, at: Date.now() }));
         base.prizes.unshift(earlier);
       }
@@ -158,20 +158,34 @@ export function saveState(s: State): void {
 
 // ---------- History: copies of earlier states the host can go back to ----------
 
+/** What was about to happen when a copy was taken. */
+export type Reason = 'reset' | 'clear' | 'back';
+
 export interface Snapshot {
   id: string;
   /** When the copy was taken. */
   at: number;
-  /** What was about to happen, for example "Before a full reset". */
-  reason: string;
+  /**
+   * Why it was taken. Stored as a code so it reads in whatever language is in
+   * use later. Copies from before the app spoke several languages hold plain
+   * English text instead, which is shown as it is.
+   */
+  reason: Reason | string;
   state: State;
 }
+
+/** The English text older copies were saved with, so they can follow the language too. */
+const OLD_REASONS: Record<string, Reason> = {
+  'Before a full reset': 'reset',
+  'Before clearing results': 'clear',
+  'Before going back to an earlier copy': 'back',
+};
 
 const HISTORY_KEY = 'fancy-lottery/history/v1';
 /** Oldest copies drop off beyond this many. */
 export const MAX_SNAPSHOTS = 30;
 
-export function snapshot(state: State, reason: string): Snapshot {
+export function snapshot(state: State, reason: Reason): Snapshot {
   return { id: newPrize('').id, at: Date.now(), reason, state: structuredClone(state) };
 }
 
@@ -184,7 +198,7 @@ export function loadHistory(): Snapshot[] {
       .map((e) => ({
         id: typeof e.id === 'string' && e.id ? e.id : newPrize('').id,
         at: isInt(e.at) ? e.at : Date.now(),
-        reason: typeof e.reason === 'string' ? e.reason : '',
+        reason: typeof e.reason === 'string' ? (OLD_REASONS[e.reason] ?? e.reason) : '',
         state: cleanState(e.state, defaultState()),
       }));
   } catch {
@@ -213,10 +227,12 @@ export function toCsv(s: State): string {
     const t = String(v);
     return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
   };
-  const rows = [['Prize', 'Order', 'Number', 'Status', 'Drawn at'].join(',')];
+  const rows = [L.csvHeaders.map(cell).join(',')];
   for (const p of s.prizes) {
-    p.winners.forEach((w, i) => rows.push([cell(p.name), i + 1, w.n, 'Won', cell(stamp(w.at))].join(',')));
-    for (const w of p.cancelled) rows.push([cell(p.name), '', w.n, 'Cancelled', cell(stamp(w.at))].join(','));
+    p.winners.forEach((w, i) => rows.push([cell(p.name), i + 1, w.n, cell(L.csvWon), cell(stamp(w.at))].join(',')));
+    for (const w of p.cancelled) {
+      rows.push([cell(p.name), '', w.n, cell(L.csvCancelled), cell(stamp(w.at))].join(','));
+    }
   }
   return rows.join('\r\n') + '\r\n';
 }

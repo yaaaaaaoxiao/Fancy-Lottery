@@ -8,12 +8,40 @@
   --gold: #ffc65a;
   --danger: #ff8a80;
   /* Inter for everything the host reads up close; the wide display face only for what the audience reads. */
-  --ui: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --display: 'Unbounded Variable', ui-rounded, system-ui, sans-serif;
+  /*
+   * Neither face has Chinese characters, so each stack names the Simplified Chinese
+   * face that ships with macOS and with Windows. Browsers fall back one character at
+   * a time: digits and Latin letters stay in the faces above.
+   */
+  --cjk:
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC',
+    'Source Han Sans SC', 'WenQuanYi Micro Hei';
+  --ui: 'Inter Variable', var(--cjk), system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --display: 'Unbounded Variable', var(--cjk), ui-rounded, system-ui, sans-serif;
+  /* Controls sit between regular and bold. Chinese gets its own value below. */
+  --w-control: 550;
+  --small: 11.5px;
   /* Shared by every large gold number on the stage. */
   --gold-fill: linear-gradient(180deg, #ffffff 22%, #fff1cc 52%, #ffc65a 88%);
   --gold-glow: drop-shadow(0 0.02em 0.03em rgba(30, 10, 0, 0.8)) drop-shadow(0 0 0.07em rgba(255, 190, 90, 0.95))
     drop-shadow(0 0 0.3em rgba(255, 140, 40, 0.6));
+}
+
+/*
+ * Chinese. The Windows face has only regular and bold, and anything above 500
+ * snaps to bold, which would make every control heavy; 500 stays regular there
+ * and is a clean medium on macOS. Small print is a touch larger, because
+ * Chinese characters need more pixels than Latin letters to stay readable.
+ */
+:root:lang(zh) {
+  --w-control: 500;
+  --small: 12px;
+}
+
+/* In Chinese, short stage lines read better in one face than with wide Latin digits mixed in. */
+:lang(zh) #reveal-caption,
+:lang(zh) #board-title {
+  font-family: var(--cjk), var(--ui);
 }
 
 * {
@@ -257,10 +285,11 @@ body.mouse-idle:not(.awake) {
 
 #history {
   position: fixed;
-  top: 20px;
+  /* Leaves room above for the full screen button. */
+  top: 64px;
   right: 20px;
   width: clamp(220px, 22vw, 420px);
-  max-height: calc(100vh - 40px);
+  max-height: calc(100vh - 84px);
   overflow: hidden;
   display: grid;
   gap: 1em;
@@ -341,6 +370,64 @@ body.board-open #history .cover {
   pointer-events: none;
 }
 
+/* ---------- Full screen ---------- */
+
+/* The zone is a little larger than the button, so the mouse finds it easily when it is hidden. */
+#fullscreen-zone {
+  position: fixed;
+  top: 0;
+  right: 0;
+  padding: 20px 20px 8px 28px;
+}
+
+#fullscreen {
+  height: 34px;
+  padding: 0 9px 0 12px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: rgba(8, 9, 18, 0.5);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--muted);
+  transition:
+    opacity 0.3s ease,
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+#fullscreen:hover {
+  background: rgba(30, 32, 52, 0.75);
+  color: var(--ink);
+}
+
+#fullscreen svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#fullscreen .exit,
+body.fullscreen #fullscreen .enter {
+  display: none;
+}
+
+body.fullscreen #fullscreen .exit {
+  display: block;
+}
+
+/* In full screen the audience sees nothing here; the button comes back under the mouse. */
+body.fullscreen #fullscreen {
+  opacity: 0;
+}
+
+body.fullscreen #fullscreen-zone:hover #fullscreen,
+body.fullscreen #fullscreen:focus-visible {
+  opacity: 1;
+}
+
 /* A quiet prompt for the host at the bottom of the stage. */
 #stage-hint {
   position: fixed;
@@ -400,15 +487,15 @@ body.board-open #history .cover {
   left: 20px;
   width: 336px;
   max-height: calc(100vh - 40px);
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--hair);
   border-radius: 16px;
   background: rgba(13, 14, 26, 0.76);
   backdrop-filter: blur(24px) saturate(1.4);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
-  scrollbar-width: thin;
-  scrollbar-color: var(--hair) transparent;
   transition:
     opacity 0.3s ease,
     transform 0.3s ease;
@@ -425,11 +512,36 @@ body:not(.awake) #panel {
 }
 
 #panel-head {
+  flex: none;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px 10px;
+  padding: 13px 16px 9px;
+}
+
+.brand-block {
+  display: grid;
+  min-width: 0;
+}
+
+/* The language menu, under each language's own name. */
+#lang {
+  flex: none;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#lang:hover {
+  background: var(--field-hover);
 }
 
 .brand {
@@ -444,15 +556,140 @@ body:not(.awake) #panel {
   color: var(--muted);
 }
 
-.block {
-  padding: 0 10px;
-  display: grid;
-  gap: 2px;
+/* Two pages: setting up the draw, and what has been drawn and saved. */
+
+#tabs {
+  flex: none;
+  display: flex;
+  gap: 16px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--hair);
 }
 
-.block.actions {
-  padding: 12px 16px 16px;
+#tabs button {
+  height: 34px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: inset 0 -2px 0 transparent;
+}
+
+#tabs button:hover {
+  background: transparent;
+  color: var(--ink);
+}
+
+#tabs button[aria-selected='true'] {
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--gold);
+}
+
+#pages {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hair) transparent;
+}
+
+.group {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px 16px;
+}
+
+.group + .group {
+  border-top: 1px solid var(--hair);
+}
+
+.group h3 {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
   gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.group h3 .sub {
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* A section that folds away under its heading. */
+
+.fold {
+  display: block;
+}
+
+.fold > summary {
+  display: flex;
+  align-items: center;
+  /* The whole heading row is the click target. */
+  margin: -14px -16px;
+  padding: 14px 16px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.fold[open] > summary {
+  margin-bottom: -4px;
+}
+
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold > summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.2s ease;
+}
+
+.fold[open] > summary::after {
+  transform: translateY(1px) rotate(-135deg);
+}
+
+.fold > summary:focus-visible {
+  outline-offset: -3px;
+}
+
+.fold-body {
+  display: grid;
+  gap: 10px;
+}
+
+/* Rows in the prize list reach a little past the text edge, so their text lines up with the headings. */
+.prize-block {
+  display: grid;
+  gap: 2px;
+  margin: -2px -8px 0;
+}
+
+/* Settings of the selected prize */
+.card {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* The main action stays in reach below whichever page is open. */
+.actions {
+  flex: none;
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--hair);
 }
 
 /* Prize list: pick the prize the next draw is for. */
@@ -479,7 +716,7 @@ body:not(.awake) #panel {
   background: transparent;
   text-align: left;
   font-size: 13.5px;
-  font-weight: 550;
+  font-weight: var(--w-control);
 }
 
 .prize-row .name {
@@ -545,60 +782,11 @@ body:not(.awake) #panel {
 input.rename {
   height: 40px;
   font-size: 13.5px;
-  font-weight: 550;
+  font-weight: var(--w-control);
 }
 
 .prize-row:disabled:not([aria-pressed='true']) {
   opacity: 0.45;
-}
-
-/* Collapsible sections */
-
-details {
-  border-top: 1px solid var(--hair);
-}
-
-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-  list-style: none;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  user-select: none;
-}
-
-summary::-webkit-details-marker {
-  display: none;
-}
-
-summary::after {
-  content: '';
-  width: 6px;
-  height: 6px;
-  margin-left: auto;
-  border-right: 1.5px solid var(--muted);
-  border-bottom: 1.5px solid var(--muted);
-  transform: translateY(-2px) rotate(45deg);
-  transition: transform 0.2s ease;
-}
-
-details[open] > summary::after {
-  transform: translateY(1px) rotate(-135deg);
-}
-
-summary span {
-  font-weight: 450;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
-
-details .body {
-  display: grid;
-  gap: 12px;
-  padding: 2px 16px 16px;
 }
 
 .field {
@@ -608,13 +796,13 @@ details .body {
 }
 
 .field > span {
-  font-size: 11.5px;
+  font-size: var(--small);
   font-weight: 500;
   color: var(--muted);
 }
 
 .help {
-  font-size: 11.5px;
+  font-size: var(--small);
   color: var(--muted);
 }
 
@@ -716,7 +904,7 @@ input:disabled {
   border-radius: 8px;
   text-align: center;
   font-size: 12.5px;
-  font-weight: 550;
+  font-weight: var(--w-control);
   color: var(--muted);
   transition:
     background 0.15s ease,
@@ -806,7 +994,7 @@ button {
   color: var(--ink);
   font: inherit;
   font-size: 12.5px;
-  font-weight: 550;
+  font-weight: var(--w-control);
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -886,17 +1074,10 @@ button.armed {
 }
 
 #remove-prize {
-  margin: -4px -10px -6px;
+  margin: -4px -6px -6px;
 }
 
-/* Full reset: hold the button down until the bar fills, then type the words. */
-
-#reset-zone {
-  display: grid;
-  gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--hair);
-}
+/* Full reset: hold the button down until the bar fills, then press once more to confirm. */
 
 button.hold {
   position: relative;
@@ -929,6 +1110,11 @@ button.hold span {
   gap: 8px;
 }
 
+#reset-confirm p {
+  font-weight: 600;
+  color: var(--danger);
+}
+
 /* Saved copies of earlier states */
 
 #archive-list {
@@ -956,7 +1142,7 @@ button.hold span {
 
 #archive-list .what {
   grid-column: 1 / -1;
-  font-size: 11.5px;
+  font-size: var(--small);
   color: var(--muted);
 }
 
@@ -992,10 +1178,11 @@ kbd {
 }
 
 #panel-foot {
+  flex: none;
   line-height: 1.9;
   padding: 11px 16px 13px;
   border-top: 1px solid var(--hair);
-  font-size: 11.5px;
+  font-size: var(--small);
   color: var(--muted);
 }
 
@@ -1014,6 +1201,16 @@ kbd {
   }
   #history {
     display: none;
+  }
+}
+
+@media (max-height: 560px) {
+  #panel {
+    display: block;
+    overflow-y: auto;
+  }
+  #pages {
+    overflow: visible;
   }
 }
 

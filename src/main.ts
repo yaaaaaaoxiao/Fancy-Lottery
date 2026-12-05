@@ -1,6 +1,7 @@
 import '@fontsource-variable/inter';
 import '@fontsource-variable/unbounded';
 import './style.css';
+import { L, LANGS, type Lang, applyStatic, defaultNamesOf, lang, setLang } from './i18n';
 import { secureInt } from './rng';
 import { Show } from './show';
 import { Stage } from './stage';
@@ -19,6 +20,7 @@ import {
   suggestName,
   type Pace,
   type Prize,
+  type Reason,
   type Snapshot,
   type State,
 } from './store';
@@ -29,12 +31,13 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const canvas = $<HTMLCanvasElement>('stage');
 const panel = $<HTMLFormElement>('panel');
 const countLine = $('count');
+const langSelect = $<HTMLSelectElement>('lang');
 const prizeList = $('prize-list');
 const addPrizeButton = $<HTMLButtonElement>('add-prize');
 const drawButton = $<HTMLButtonElement>('draw');
 const drawLabel = $('draw-label');
 const voidButton = $<HTMLButtonElement>('void-current');
-const prizeDetails = $<HTMLDetailsElement>('prize-details');
+const prizeDetails = $('prize-details');
 const prizeName = $<HTMLInputElement>('prize-name');
 const prizeCount = $<HTMLInputElement>('prize-count');
 const paceInputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="pace"]'));
@@ -43,22 +46,21 @@ const winnerField = $('winner-field');
 const winnerChips = $('winner-chips');
 const prizeWarning = $('prize-warning');
 const removePrizeButton = $<HTMLButtonElement>('remove-prize');
+const numbersDetails = $<HTMLDetailsElement>('numbers-details');
 const numbersSummary = $('numbers-summary');
 const minInput = $<HTMLInputElement>('min');
 const maxInput = $<HTMLInputElement>('max');
 const rangeError = $('range-error');
 const repeatsInput = $<HTMLInputElement>('repeats');
-const historyToggle = $<HTMLInputElement>('history-toggle');
-const numbersInput = $<HTMLInputElement>('numbers');
-const boardButton = $<HTMLButtonElement>('board-button');
-const boardLabel = $('board-label');
+const fullscreenZone = $('fullscreen-zone');
 const fullscreenButton = $<HTMLButtonElement>('fullscreen');
 const fullscreenLabel = $('fullscreen-label');
+const tabs = $('tabs');
+const resultsSummary = $('results-summary');
 const exportButton = $<HTMLButtonElement>('export');
 const clearButton = $<HTMLButtonElement>('clear');
 const resetHold = $<HTMLButtonElement>('reset-hold');
 const resetConfirm = $('reset-confirm');
-const resetInput = $<HTMLInputElement>('reset-input');
 const resetCancel = $<HTMLButtonElement>('reset-cancel');
 const resetGo = $<HTMLButtonElement>('reset-go');
 const archiveSummary = $('archive-summary');
@@ -74,12 +76,6 @@ const stageHint = $('stage-hint');
 
 /** Seconds a winner stays on screen before an automatic quick draw moves on. */
 const AUTO_HOLD = 2.4;
-
-const PACE_HELP: Record<Pace, string> = {
-  full: 'Every winner gets the whole build-up.',
-  quick: 'The first winner gets the whole build-up. After that, Space flies straight to the next one.',
-  auto: 'The first winner gets the whole build-up. After that the camera flies on by itself, and Space pauses it.',
-};
 
 const state = loadState();
 /** Copies of earlier states, newest first. */
@@ -102,7 +98,6 @@ let renamingId: string | null = null;
 const current = (): Prize | null => state.prizes.find((p) => p.id === state.currentId) ?? null;
 const left = (p: Prize): number => p.count - p.winners.length;
 const hasResults = (): boolean => state.prizes.some((p) => p.winners.length + p.cancelled.length > 0);
-const plural = (n: number, word: string): string => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 
 const show = new Show(stage, {
   onReveal(star) {
@@ -114,7 +109,7 @@ const show = new Show(stage, {
     onScreen = n;
     revealNumber.textContent = String(n);
     revealCaption.textContent =
-      prize.count > 1 ? `${prize.name}, ${prize.winners.length} of ${prize.count}` : prize.name;
+      prize.count > 1 ? L.caption(prize.name, prize.winners.length, prize.count) : prize.name;
     reveal.style.setProperty('--digits', String(String(n).length));
     reveal.classList.remove('void');
     restart(reveal);
@@ -193,7 +188,7 @@ function drawNext(prize: Prize): void {
   const candidates = pool(prize);
   if (candidates.length === 0) {
     autoIn = 0;
-    say(`No numbers are left for ${prize.name}. Widen the range, or let a number win more than one prize.`);
+    say(L.noNumbersLeft(prize.name));
     return;
   }
   // The winner is decided here, before any animation runs.
@@ -233,7 +228,7 @@ function primaryAction(): void {
   if (show.phase === 'idle') {
     if (boardOpen()) return closeBoard();
     const prize = current();
-    if (!prize) return say('Add a prize to start drawing.');
+    if (!prize) return say(L.addPrizeToStart);
     if (left(prize) > 0) drawNext(prize);
     else openBoard();
   } else if (show.phase === 'revealed') {
@@ -261,18 +256,18 @@ function back(): void {
 
 function primaryLabel(): string {
   if (show.phase === 'idle') {
-    if (boardOpen()) return 'Hide winners';
+    if (boardOpen()) return L.hideWinners;
     const p = current();
-    if (!p) return 'Add a prize first';
-    if (left(p) === 0) return `Show ${p.name} winners`;
-    return p.count > 1 ? `Draw ${p.name} (${p.winners.length + 1} of ${p.count})` : `Draw ${p.name}`;
+    if (!p) return L.addPrizeFirst;
+    if (left(p) === 0) return L.showWinners(p.name);
+    return p.count > 1 ? L.drawNth(p.name, p.winners.length + 1, p.count) : L.draw(p.name);
   }
   if (show.phase === 'revealed') {
-    if (atFinale()) return 'Show all results';
-    if (!midRun()) return 'Back to the stars';
-    return run!.pace === 'auto' ? (paused ? 'Resume' : 'Pause') : 'Next winner';
+    if (atFinale()) return L.showAllResults;
+    if (!midRun()) return L.backToStars;
+    return run!.pace === 'auto' ? (paused ? L.resume : L.pause) : L.nextWinner;
   }
-  return 'Drawing…';
+  return L.drawing;
 }
 
 // ---------- Cancelling a winner ----------
@@ -300,7 +295,7 @@ function cancelOnScreen(): void {
   cancelWin(run, n);
   onScreen = null;
   reveal.classList.add('void');
-  revealCaption.textContent = 'Cancelled';
+  revealCaption.textContent = L.cancelled;
   notice.classList.remove('on');
   // An automatic run carries on to a replacement by itself.
   if (run.pace === 'auto' && !paused) autoIn = 1.6;
@@ -316,7 +311,7 @@ function paintBoard(prize: Prize): void {
 function openBoard(prize: Prize | null = current()): void {
   // The board can come up while the camera is still pulling back from the last winner.
   if ((show.phase !== 'idle' && show.phase !== 'return') || !prize) return;
-  if (prize.winners.length === 0) return say(`${prize.name} has no winners yet.`);
+  if (prize.winners.length === 0) return say(L.noWinnersYet(prize.name));
   boardId = prize.id;
   show.curtain = true;
   document.body.classList.add('board-open');
@@ -389,9 +384,9 @@ function askButton(
 function chip(prize: Prize, n: number, kind: 'win' | 'out'): HTMLElement {
   const button =
     kind === 'win'
-      ? askButton(`win:${prize.id}:${n}`, String(n), `Cancel ${n}?`, () => cancelWin(prize, n), 'chip')
-      : askButton(`out:${prize.id}:${n}`, String(n), `Put ${n} back?`, () => putBack(prize, n), 'chip cancelled');
-  button.title = kind === 'win' ? 'Cancel this winner' : 'Cancelled. Click to let it take part in draws again.';
+      ? askButton(`win:${prize.id}:${n}`, String(n), L.cancelN(n), () => cancelWin(prize, n), 'chip')
+      : askButton(`out:${prize.id}:${n}`, String(n), L.putBackN(n), () => putBack(prize, n), 'chip cancelled');
+  button.title = kind === 'win' ? L.cancelWinnerTitle : L.cancelledChipTitle;
   const item = el('li');
   item.append(button);
   return item;
@@ -421,7 +416,7 @@ function renderPrizeList(idle: boolean): void {
         input.type = 'text';
         input.maxLength = 40;
         input.value = p.name;
-        input.setAttribute('aria-label', `New name for ${p.name}`);
+        input.setAttribute('aria-label', L.newNameFor(p.name));
         const finish = (keep: boolean) => {
           if (renamingId !== p.id) return;
           renamingId = null;
@@ -462,8 +457,8 @@ function renderPrizeList(idle: boolean): void {
       const rename = el('button', 'rename-button');
       rename.type = 'button';
       rename.disabled = !idle;
-      rename.title = 'Rename';
-      rename.setAttribute('aria-label', `Rename ${p.name}`);
+      rename.title = L.rename;
+      rename.setAttribute('aria-label', L.renameNamed(p.name));
       rename.innerHTML = PENCIL;
       rename.addEventListener('click', () => startRename(p.id));
 
@@ -490,7 +485,7 @@ function worthKeeping(): boolean {
 }
 
 /** Save a copy of the current state under History. Returns false when there was nothing worth saving. */
-function keepCopy(reason: string): boolean {
+function keepCopy(reason: Reason): boolean {
   if (!worthKeeping()) return false;
   archive.unshift(snapshot(state, reason));
   archive.length = Math.min(archive.length, MAX_SNAPSHOTS);
@@ -513,18 +508,15 @@ function adopt(next: State): void {
 
 function goBack(entry: Snapshot): void {
   if (show.phase !== 'idle') return;
-  const kept = keepCopy('Before going back to an earlier copy');
+  const kept = keepCopy('back');
   adopt(structuredClone(entry.state));
-  say(
-    `Back to the copy from ${stamp(entry.at).slice(0, 16)}.` +
-      (kept ? ' What was here before is saved under History.' : ''),
-  );
+  say(L.backToCopy(stamp(entry.at).slice(0, 16), kept));
 }
 
 function renderArchive(): void {
-  archiveSummary.textContent = archive.length ? `${archive.length} saved` : '';
+  archiveSummary.textContent = archive.length ? L.savedCount(archive.length) : '';
   if (archive.length === 0) {
-    archiveList.replaceChildren(el('li', 'empty', 'Nothing saved yet.'));
+    archiveList.replaceChildren(el('li', 'empty', L.nothingSaved));
     return;
   }
   archiveList.replaceChildren(
@@ -534,11 +526,11 @@ function renderArchive(): void {
       const item = el('li');
       const buttons = el('div', 'buttons');
       buttons.append(
-        askButton(`back:${entry.id}`, 'Go back', 'Go back?', () => goBack(entry)),
+        askButton(`back:${entry.id}`, L.goBack, L.goBackAsk, () => goBack(entry)),
         askButton(
           `drop:${entry.id}`,
-          'Delete',
-          'Delete?',
+          L.remove,
+          L.removeAsk,
           () => {
             archive.splice(archive.indexOf(entry), 1);
             saveHistory(archive);
@@ -552,7 +544,13 @@ function renderArchive(): void {
         el(
           'span',
           'what',
-          `${entry.reason}. ${plural(s.prizes.length, 'prize')}, ${plural(winners, 'winner')}, numbers ${s.min} to ${s.max}.`,
+          L.snapshotLine(
+            (L.reasons as Record<string, string>)[entry.reason] ?? entry.reason,
+            s.prizes.length,
+            winners,
+            s.min,
+            s.max,
+          ),
         ),
       );
       return item;
@@ -574,8 +572,7 @@ function refresh(): void {
     if (!state.allowRepeats && field.won[i]) continue;
     free++;
   }
-  countLine.textContent =
-    free === total ? plural(total, 'number') : `${free.toLocaleString()} of ${total.toLocaleString()} numbers left`;
+  countLine.textContent = free === total ? L.countAll(total) : L.countLeft(free, total);
 
   // Prizes
   renderPrizeList(idle);
@@ -595,7 +592,7 @@ function refresh(): void {
     if (document.activeElement !== prizeCount) prizeCount.value = String(prize.count);
     prizeCount.min = String(Math.max(1, prize.winners.length));
     for (const input of paceInputs) input.checked = input.value === prize.pace;
-    paceHelp.textContent = PACE_HELP[prize.pace];
+    paceHelp.textContent = L.paceHelp[prize.pace];
     winnerField.hidden = prize.winners.length + prize.cancelled.length === 0;
     winnerChips.replaceChildren(
       ...prize.winners.map((w) => chip(prize, w.n, 'win')),
@@ -609,17 +606,18 @@ function refresh(): void {
   const stillNeeded = state.prizes.reduce((sum, p) => sum + left(p), 0);
   const short = !state.allowRepeats && stillNeeded > free;
   prizeWarning.hidden = !short;
-  prizeWarning.textContent = short
-    ? `These prizes still need ${plural(stillNeeded, 'winner')}, but only ${plural(free, 'number')} can still be drawn.`
-    : '';
+  prizeWarning.textContent = short ? L.prizeShort(stillNeeded, free) : '';
+
+  fullscreenLabel.textContent = document.fullscreenElement ? L.leaveFullscreen : L.fullscreen;
 
   // Numbers
-  numbersSummary.textContent = `${state.min} to ${state.max}`;
+  numbersSummary.textContent = L.range(state.min, state.max);
   minInput.disabled = maxInput.disabled = repeatsInput.disabled = !idle;
 
-  // Stage and results
-  boardButton.disabled = !idle || !prize || prize.winners.length === 0;
-  boardLabel.textContent = boardOpen() ? 'Hide winners' : 'All winners';
+  // Results and history
+  const won = state.prizes.reduce((sum, p) => sum + p.winners.length, 0);
+  const cancelled = state.prizes.reduce((sum, p) => sum + p.cancelled.length, 0);
+  resultsSummary.textContent = won + cancelled === 0 ? L.resultsNone : L.resultsSome(won, cancelled);
   exportButton.disabled = !hasResults();
   clearButton.disabled = !idle || !hasResults();
   resetHold.disabled = !idle;
@@ -644,11 +642,11 @@ function applyRange(): void {
     !Number.isSafeInteger(min) ||
     !Number.isSafeInteger(max)
   ) {
-    problem = 'Enter a whole number in both boxes.';
+    problem = L.errWhole;
   } else if (max <= min) {
-    problem = '“To” has to be larger than “From”.';
+    problem = L.errOrder;
   } else if (max - min + 1 > MAX_STARS) {
-    problem = `One sky holds up to ${MAX_STARS.toLocaleString()} numbers. This range has ${(max - min + 1).toLocaleString()}.`;
+    problem = L.errTooMany(MAX_STARS, max - min + 1);
   }
   rangeError.textContent = problem;
   rangeError.hidden = !problem;
@@ -662,6 +660,47 @@ function applyRange(): void {
 }
 for (const input of [minInput, maxInput]) input.addEventListener('change', applyRange);
 
+// ---------- Language ----------
+
+for (const l of LANGS) langSelect.append(new Option(l.label, l.id));
+langSelect.value = lang;
+
+function changeLang(next: Lang): void {
+  if (next === lang) return;
+  // A prize that still has its built-in name follows the language. One the host named stays as typed.
+  const before = defaultNamesOf(lang);
+  const after = defaultNamesOf(next);
+  for (const p of state.prizes) {
+    const i = before.indexOf(p.name);
+    if (i >= 0) p.name = after[i];
+  }
+  saveState(state);
+  setLang(next);
+  armedKey = '';
+  applyStatic();
+  applyRange();
+  refresh();
+}
+langSelect.addEventListener('change', () => {
+  changeLang(langSelect.value as Lang);
+  langSelect.blur();
+});
+
+// The Numbers section can be folded away once the range is set. The choice survives a reload.
+const NUMBERS_FOLD_KEY = 'fancy-lottery/numbers-folded';
+try {
+  numbersDetails.open = localStorage.getItem(NUMBERS_FOLD_KEY) !== '1';
+} catch {
+  // Storage refused: the section just starts open.
+}
+numbersDetails.addEventListener('toggle', () => {
+  try {
+    localStorage.setItem(NUMBERS_FOLD_KEY, numbersDetails.open ? '0' : '1');
+  } catch {
+    // Not remembered, but it still folds.
+  }
+});
+
 repeatsInput.addEventListener('change', () => {
   state.allowRepeats = repeatsInput.checked;
   saveState(state);
@@ -671,7 +710,7 @@ repeatsInput.addEventListener('change', () => {
 prizeName.addEventListener('input', () => {
   const prize = current();
   if (!prize) return;
-  prize.name = prizeName.value.trim() || 'Prize';
+  prize.name = prizeName.value.trim() || L.fallbackName;
   saveState(state);
   refresh();
 });
@@ -702,7 +741,6 @@ addPrizeButton.addEventListener('click', () => {
   state.prizes.push(prize);
   state.currentId = prize.id;
   saveState(state);
-  prizeDetails.open = true;
   refresh();
 });
 
@@ -739,8 +777,8 @@ confirmTwice(
   voidButton,
   () => {
     if (onScreen === null) return null;
-    say(`Press again to cancel ${onScreen}.`);
-    return `Cancel ${onScreen}?`;
+    say(L.pressAgainCancel(onScreen));
+    return L.cancelN(onScreen);
   },
   cancelOnScreen,
 );
@@ -750,7 +788,7 @@ confirmTwice(
   () => {
     const p = current();
     const n = p ? p.winners.length + p.cancelled.length : 0;
-    return n > 0 ? `Remove it and lose ${plural(n, 'result')}?` : null;
+    return n > 0 ? L.removeLose(n) : null;
   },
   () => {
     const i = state.prizes.findIndex((p) => p.id === state.currentId);
@@ -767,10 +805,10 @@ confirmTwice(
   clearButton,
   () => {
     const n = state.prizes.reduce((sum, p) => sum + p.winners.length + p.cancelled.length, 0);
-    return `Clear ${plural(n, 'result')}?`;
+    return L.clearAsk(n);
   },
   () => {
-    keepCopy('Before clearing results');
+    keepCopy('clear');
     for (const p of state.prizes) {
       p.winners = [];
       p.cancelled = [];
@@ -778,16 +816,23 @@ confirmTwice(
     saveState(state);
     markWon();
     refresh();
-    say('Results cleared. A copy is saved under History.');
+    say(L.resultsCleared);
   },
 );
 
-// ---------- Full reset: hold the button, then type the words ----------
+// ---------- Full reset: hold the button, then press once more to confirm ----------
 
 const HOLD_MS = 1500;
+/** The confirmation puts itself away if nobody answers it. */
+const CONFIRM_MS = 8000;
 let holdTimer = 0;
+let confirmTimer = 0;
+/** When the confirmation came up. A press in the first moment is the hold being let go, not an answer. */
+let confirmShownAt = 0;
+/** Set when the hold was done with the keyboard, so focus can land on the confirmation once the key is up. */
+let focusOnRelease = false;
 
-function startHold(): void {
+function startHold(byKey = false): void {
   if (resetHold.disabled || holdTimer) return;
   resetHold.classList.add('holding');
   holdTimer = window.setTimeout(() => {
@@ -795,9 +840,11 @@ function startHold(): void {
     resetHold.classList.remove('holding');
     resetHold.hidden = true;
     resetConfirm.hidden = false;
-    resetInput.value = '';
-    resetGo.disabled = true;
-    resetInput.focus();
+    // The question may open below the edge of the page; bring its buttons into view.
+    resetConfirm.scrollIntoView({ block: 'nearest' });
+    confirmShownAt = performance.now();
+    focusOnRelease = byKey;
+    confirmTimer = window.setTimeout(closeResetConfirm, CONFIRM_MS);
   }, HOLD_MS);
 }
 
@@ -806,24 +853,24 @@ function endHold(): void {
   window.clearTimeout(holdTimer);
   holdTimer = 0;
   resetHold.classList.remove('holding');
-  say('Keep the button held down until the bar fills.');
+  say(L.keepHolding);
 }
 
 function closeResetConfirm(): void {
+  window.clearTimeout(confirmTimer);
+  focusOnRelease = false;
   if (resetConfirm.hidden) return;
   resetConfirm.hidden = true;
   resetHold.hidden = false;
-  resetInput.value = '';
 }
 
-const resetTyped = (): boolean => resetInput.value.trim().toLowerCase() === 'full reset';
-
 function fullReset(): void {
-  if (show.phase !== 'idle' || !resetTyped()) return;
+  if (show.phase !== 'idle' || resetConfirm.hidden) return;
+  if (performance.now() - confirmShownAt < 400) return;
   closeResetConfirm();
-  const kept = keepCopy('Before a full reset');
+  const kept = keepCopy('reset');
   adopt(defaultState());
-  say('Everything is reset.' + (kept ? ' What was here before is saved under History.' : ''));
+  say(L.everythingReset(kept));
 }
 
 resetHold.addEventListener('pointerdown', (e) => {
@@ -835,54 +882,76 @@ for (const type of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) {
 resetHold.addEventListener('keydown', (e) => {
   if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
     e.preventDefault();
-    startHold();
+    startHold(true);
   }
 });
 resetHold.addEventListener('keyup', (e) => {
   if (e.key === ' ' || e.key === 'Enter') endHold();
 });
-resetInput.addEventListener('input', () => {
-  resetGo.disabled = !resetTyped();
-});
-resetInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    e.stopPropagation();
-    fullReset();
-  }
+// After a keyboard hold, wait for the key to come up before focusing the safe answer,
+// or the same key press would answer the question.
+document.addEventListener('keyup', (e) => {
+  if (!focusOnRelease || (e.key !== ' ' && e.key !== 'Enter')) return;
+  focusOnRelease = false;
+  if (!resetConfirm.hidden) resetCancel.focus();
 });
 resetGo.addEventListener('click', fullReset);
 resetCancel.addEventListener('click', closeResetConfirm);
 
+// ---------- The two pages of the panel ----------
+
+type Tab = 'setup' | 'results';
+const TABS: Tab[] = ['setup', 'results'];
+
+function selectTab(tab: Tab, focus = false): void {
+  for (const name of TABS) {
+    const button = $(`tab-${name}`);
+    const on = name === tab;
+    button.setAttribute('aria-selected', String(on));
+    button.tabIndex = on ? 0 : -1;
+    $(`page-${name}`).hidden = !on;
+    if (on && focus) button.focus();
+  }
+  if (tab !== 'results') closeResetConfirm();
+}
+for (const name of TABS) $(`tab-${name}`).addEventListener('click', () => selectTab(name));
+tabs.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  const now = TABS.findIndex((name) => $(`tab-${name}`).getAttribute('aria-selected') === 'true');
+  selectTab(TABS[(now + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length], true);
+});
+
 exportButton.addEventListener('click', () => downloadCsv(state));
 
 function setShowNumbers(on: boolean): void {
-  state.showNumbers = show.showNumbers = numbersInput.checked = on;
-  saveState(state);
-}
-numbersInput.addEventListener('change', () => setShowNumbers(numbersInput.checked));
-
-function setShowHistory(on: boolean): void {
-  state.showHistory = historyToggle.checked = on;
+  state.showNumbers = show.showNumbers = on;
   saveState(state);
   refresh();
 }
-historyToggle.addEventListener('change', () => setShowHistory(historyToggle.checked));
+
+function setShowHistory(on: boolean): void {
+  state.showHistory = on;
+  saveState(state);
+  refresh();
+}
 
 drawButton.addEventListener('click', primaryAction);
 
-boardButton.addEventListener('click', () => {
-  if (boardOpen()) closeBoard();
-  else openBoard();
-});
-
 function toggleFullscreen(): void {
   if (document.fullscreenElement) void document.exitFullscreen();
-  else void document.documentElement.requestFullscreen().catch(() => say('This browser blocked full screen.'));
+  else void document.documentElement.requestFullscreen().catch(() => say(L.fullscreenBlocked));
 }
-fullscreenButton.addEventListener('click', toggleFullscreen);
+fullscreenButton.addEventListener('click', (e) => {
+  toggleFullscreen();
+  // After a mouse click, hand the keyboard back to the stage so Space keeps drawing.
+  if (e.detail > 0) fullscreenButton.blur();
+});
 document.addEventListener('fullscreenchange', () => {
-  fullscreenLabel.textContent = document.fullscreenElement ? 'Leave full screen' : 'Full screen';
+  const full = !!document.fullscreenElement;
+  // In full screen the button hides until the mouse is over its corner.
+  document.body.classList.toggle('fullscreen', full);
+  refresh();
 });
 
 // After a mouse click, hand the keyboard back to the stage so Space keeps drawing.
@@ -892,6 +961,8 @@ panel.addEventListener('click', (e) => {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || !panel.contains(active)) return;
   if (active instanceof HTMLInputElement && (active.type === 'text' || active.type === 'number')) return;
+  // An open menu must keep its focus, or it would close under the mouse.
+  if (active instanceof HTMLSelectElement) return;
   active.blur();
 });
 
@@ -922,7 +993,10 @@ function overPanelArea(x: number, y: number): boolean {
 /** Is the host in the middle of typing into one of the panel's boxes? */
 function typingInPanel(): boolean {
   const a = document.activeElement;
-  return a instanceof HTMLInputElement && panel.contains(a) && (a.type === 'text' || a.type === 'number');
+  if (!a || !panel.contains(a)) return false;
+  // An open language menu counts too: the mouse leaves the panel while picking from it.
+  if (a instanceof HTMLSelectElement) return true;
+  return a instanceof HTMLInputElement && (a.type === 'text' || a.type === 'number');
 }
 
 function showPanel(): void {
@@ -933,6 +1007,7 @@ function showPanel(): void {
 
 function hidePanel(): void {
   introducing = false;
+  closeResetConfirm();
   const a = document.activeElement;
   if (a instanceof HTMLElement && panel.contains(a)) a.blur();
   document.body.classList.remove('awake');
@@ -967,7 +1042,10 @@ window.addEventListener('keydown', (e) => {
   // A key already handled by a control, or pressed in one that has just gone away, is not for the stage.
   if (e.defaultPrevented || (target instanceof Node && !target.isConnected)) return;
   // Anything focused inside the panel keeps its normal keyboard behaviour.
-  if (target instanceof HTMLElement && (panel.contains(target) || history.contains(target))) {
+  if (
+    target instanceof HTMLElement &&
+    (panel.contains(target) || history.contains(target) || fullscreenZone.contains(target))
+  ) {
     const typing = target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'number');
     if (typing && (e.key === 'Enter' || e.key === 'Escape')) target.blur();
     return;
@@ -999,6 +1077,8 @@ window.addEventListener('keydown', (e) => {
     case 'w':
     case 'W':
       setShowHistory(!state.showHistory);
+      // Nothing on screen changes while there are no winners yet, so say what happened.
+      say(state.showHistory ? L.winnersListOn : L.winnersListOff);
       break;
     case 'b':
     case 'B':
@@ -1009,11 +1089,7 @@ window.addEventListener('keydown', (e) => {
     case 'H':
       keepHidden = !keepHidden;
       if (keepHidden) hidePanel();
-      say(
-        keepHidden
-          ? 'The panel now stays hidden. Press H to allow it again.'
-          : 'The panel shows again when the mouse is over the top left corner.',
-      );
+      say(keepHidden ? L.panelStaysHidden : L.panelShowsAgain);
       break;
     default:
       // 1 to 9 pick the prize the next draw is for.
@@ -1048,11 +1124,10 @@ function syncInputs(): void {
   maxInput.value = String(state.max);
   rangeError.hidden = true;
   repeatsInput.checked = state.allowRepeats;
-  numbersInput.checked = state.showNumbers;
-  historyToggle.checked = state.showHistory;
 }
 
 async function boot(): Promise<void> {
+  applyStatic();
   syncInputs();
 
   // The star labels are painted with the display face, so wait for it.

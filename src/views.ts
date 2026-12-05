@@ -1,3 +1,4 @@
+import { L } from './i18n';
 import { type Prize, type State, toCsv } from './store';
 
 export function el<K extends keyof HTMLElementTagNameMap>(
@@ -29,7 +30,7 @@ export function renderHistory(root: HTMLElement, state: State, onPick: (prize: P
         // An invisible button over the whole block keeps the heading and list valid HTML.
         const cover = el('button', 'cover');
         cover.type = 'button';
-        cover.setAttribute('aria-label', `Show ${p.name} winners large`);
+        cover.setAttribute('aria-label', L.showLarge(p.name));
         cover.addEventListener('click', () => onPick(p));
         section.append(cover);
       }
@@ -41,7 +42,7 @@ export function renderHistory(root: HTMLElement, state: State, onPick: (prize: P
         for (const w of p.winners) list.append(el('li', '', String(w.n)));
         section.append(list);
       } else {
-        section.append(el('p', '', 'Not drawn yet'));
+        section.append(el('p', '', L.notDrawnYet));
       }
       return section;
     }),
@@ -67,7 +68,7 @@ export function renderBoard(
   grid.replaceChildren(...numbers.map((n) => el('li', '', String(n))));
   title.textContent = prize.name;
   const left = prize.count - count;
-  note.textContent = left > 0 ? `${count} of ${prize.count} drawn so far` : '';
+  note.textContent = left > 0 ? L.boardNote(count, prize.count) : '';
   note.hidden = left <= 0;
 }
 
