@@ -11,8 +11,11 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** The list in the corner of the stage: every prize and the numbers that have won it. */
-export function renderHistory(root: HTMLElement, state: State): void {
+/**
+ * The list in the corner of the stage: every prize and the numbers that have
+ * won it. A prize with winners can be clicked to show them large.
+ */
+export function renderHistory(root: HTMLElement, state: State, onPick: (prize: Prize) => void): void {
   const any = state.prizes.some((p) => p.winners.length > 0);
   root.hidden = !state.showHistory || !any;
   if (root.hidden) {
@@ -22,6 +25,14 @@ export function renderHistory(root: HTMLElement, state: State): void {
   root.replaceChildren(
     ...state.prizes.map((p) => {
       const section = el('section');
+      if (p.winners.length) {
+        // An invisible button over the whole block keeps the heading and list valid HTML.
+        const cover = el('button', 'cover');
+        cover.type = 'button';
+        cover.setAttribute('aria-label', `Show ${p.name} winners large`);
+        cover.addEventListener('click', () => onPick(p));
+        section.append(cover);
+      }
       const head = el('h3', '', p.name);
       head.append(el('span', '', `${p.winners.length} / ${p.count}`));
       section.append(head);

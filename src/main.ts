@@ -5,7 +5,23 @@ import { secureInt } from './rng';
 import { Show } from './show';
 import { Stage } from './stage';
 import { MAX_STARS, StarField } from './stars';
-import { MAX_WINNERS, loadState, newPrize, saveState, suggestName, type Pace, type Prize } from './store';
+import {
+  MAX_SNAPSHOTS,
+  MAX_WINNERS,
+  defaultState,
+  loadHistory,
+  loadState,
+  newPrize,
+  saveHistory,
+  saveState,
+  snapshot,
+  stamp,
+  suggestName,
+  type Pace,
+  type Prize,
+  type Snapshot,
+  type State,
+} from './store';
 import { downloadCsv, el, renderBoard, renderHistory } from './views';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -40,6 +56,13 @@ const fullscreenButton = $<HTMLButtonElement>('fullscreen');
 const fullscreenLabel = $('fullscreen-label');
 const exportButton = $<HTMLButtonElement>('export');
 const clearButton = $<HTMLButtonElement>('clear');
+const resetHold = $<HTMLButtonElement>('reset-hold');
+const resetConfirm = $('reset-confirm');
+const resetInput = $<HTMLInputElement>('reset-input');
+const resetCancel = $<HTMLButtonElement>('reset-cancel');
+const resetGo = $<HTMLButtonElement>('reset-go');
+const archiveSummary = $('archive-summary');
+const archiveList = $('archive-list');
 const reveal = $('reveal');
 const revealNumber = $('reveal-number');
 const revealCaption = $('reveal-caption');
@@ -47,6 +70,7 @@ const flash = $('flash');
 const board = $('board');
 const history = $('history');
 const notice = $('notice');
+const stageHint = $('stage-hint');
 
 /** Seconds a winner stays on screen before an automatic quick draw moves on. */
 const AUTO_HOLD = 2.4;
@@ -58,6 +82,8 @@ const PACE_HELP: Record<Pace, string> = {
 };
 
 const state = loadState();
+/** Copies of earlier states, newest first. */
+const archive = loadHistory();
 const stage = new Stage(canvas);
 let field: StarField;
 
@@ -67,7 +93,11 @@ let run: Prize | null = null;
 let onScreen: number | null = null;
 let autoIn = 0;
 let paused = false;
-let boardOpen = false;
+/** The prize whose winners are on the big board, while it is up. */
+let boardId: string | null = null;
+const boardOpen = (): boolean => boardId !== null;
+/** The prize whose name is being edited in the list. */
+let renamingId: string | null = null;
 
 const current = (): Prize | null => state.prizes.find((p) => p.id === state.currentId) ?? null;
 const left = (p: Prize): number => p.count - p.winners.length;
@@ -89,11 +119,14 @@ const show = new Show(stage, {
     reveal.classList.remove('void');
     restart(reveal);
     restart(flash);
-    autoIn = prize.pace === 'auto' && left(prize) > 0 ? AUTO_HOLD : 0;
+    // An automatic prize moves on by itself: to the next winner, or from the last one to the results.
+    if (prize.pace !== 'auto') autoIn = 0;
+    else if (left(prize) > 0) autoIn = AUTO_HOLD;
+    else autoIn = prize.count > 1 ? AUTO_HOLD + 1 : 0;
   },
   onPhase(phase) {
     document.body.dataset.phase = phase;
-    if (phase === 'charge') sleep(true);
+    if (phase === 'charge') hidePanel();
     if (phase === 'return' || phase === 'hop') {
       reveal.classList.remove('on');
       onScreen = null;
@@ -179,15 +212,32 @@ function drawNext(prize: Prize): void {
 const midRun = (): boolean =>
   show.phase === 'revealed' && !!run && run.pace !== 'full' && left(run) > 0;
 
+/**
+ * True while the last winner of a prize with several winners is on screen.
+ * The next stop from here is the board with all of them.
+ */
+const atFinale = (): boolean =>
+  show.phase === 'revealed' && !!run && run.count > 1 && left(run) === 0 && onScreen !== null;
+
+/** Pull back from the last winner straight into the board of all results. */
+function showResults(): void {
+  const prize = run;
+  if (!prize) return;
+  autoIn = 0;
+  show.dismiss();
+  openBoard(prize);
+}
+
 /** Space bar and the main button. */
 function primaryAction(): void {
   if (show.phase === 'idle') {
-    if (boardOpen) return closeBoard();
+    if (boardOpen()) return closeBoard();
     const prize = current();
     if (!prize) return say('Add a prize to start drawing.');
     if (left(prize) > 0) drawNext(prize);
     else openBoard();
   } else if (show.phase === 'revealed') {
+    if (atFinale()) return showResults();
     if (!midRun()) return show.dismiss();
     if (run!.pace === 'auto') {
       paused = !paused;
@@ -204,20 +254,21 @@ function back(): void {
   if (show.phase === 'revealed') {
     autoIn = 0;
     show.dismiss();
-  } else if (boardOpen) {
+  } else if (boardOpen()) {
     closeBoard();
   }
 }
 
 function primaryLabel(): string {
   if (show.phase === 'idle') {
-    if (boardOpen) return 'Hide winners';
+    if (boardOpen()) return 'Hide winners';
     const p = current();
     if (!p) return 'Add a prize first';
     if (left(p) === 0) return `Show ${p.name} winners`;
     return p.count > 1 ? `Draw ${p.name} (${p.winners.length + 1} of ${p.count})` : `Draw ${p.name}`;
   }
   if (show.phase === 'revealed') {
+    if (atFinale()) return 'Show all results';
     if (!midRun()) return 'Back to the stars';
     return run!.pace === 'auto' ? (paused ? 'Resume' : 'Pause') : 'Next winner';
   }
@@ -262,11 +313,11 @@ function paintBoard(prize: Prize): void {
   renderBoard($('board-title'), $('board-numbers'), $('board-note'), prize);
 }
 
-function openBoard(): void {
-  const prize = current();
-  if (show.phase !== 'idle' || !prize) return;
+function openBoard(prize: Prize | null = current()): void {
+  // The board can come up while the camera is still pulling back from the last winner.
+  if ((show.phase !== 'idle' && show.phase !== 'return') || !prize) return;
   if (prize.winners.length === 0) return say(`${prize.name} has no winners yet.`);
-  boardOpen = true;
+  boardId = prize.id;
   show.curtain = true;
   document.body.classList.add('board-open');
   paintBoard(prize);
@@ -275,54 +326,238 @@ function openBoard(): void {
 }
 
 function closeBoard(): void {
-  if (!boardOpen) return;
-  boardOpen = false;
+  if (!boardOpen()) return;
+  boardId = null;
   show.curtain = false;
   document.body.classList.remove('board-open');
   board.hidden = true;
   refresh();
 }
 
+board.addEventListener('click', closeBoard);
+
 // ---------- Host panel ----------
 
 function selectPrize(id: string): void {
-  if (show.phase !== 'idle' || !state.prizes.some((p) => p.id === id)) return;
+  const prize = state.prizes.find((p) => p.id === id);
+  if (show.phase !== 'idle' || !prize) return;
   state.currentId = id;
-  armedChip = '';
+  armedKey = '';
   saveState(state);
+  // With the board up, picking a prize switches the board to it.
+  if (boardOpen()) {
+    if (prize.winners.length) openBoard(prize);
+    else closeBoard();
+  }
   refresh();
 }
 
-/** The chip waiting for its second click, as "win:470" or "out:470". */
-let armedChip = '';
-let chipTimer = 0;
+/** The small button waiting for its second click, by key. */
+let armedKey = '';
+let armedTimer = 0;
 
-function chip(prize: Prize, n: number, kind: 'win' | 'out'): HTMLElement {
-  const key = `${kind}:${n}`;
-  const armed = armedChip === key;
-  const button = el('button', `chip${kind === 'out' ? ' cancelled' : ''}${armed ? ' armed' : ''}`);
+/** A small button that asks once more before it acts. */
+function askButton(
+  key: string,
+  label: string,
+  question: string,
+  action: () => void,
+  className = '',
+): HTMLButtonElement {
+  const armed = armedKey === key;
+  const button = el('button', `${className}${armed ? ' armed' : ''}`.trim());
   button.type = 'button';
   button.disabled = show.phase !== 'idle';
-  button.append(el('span', '', armed ? (kind === 'win' ? `Cancel ${n}?` : `Put ${n} back?`) : String(n)));
-  button.title = kind === 'win' ? 'Cancel this winner' : 'Cancelled. Click to let it take part in draws again.';
+  button.append(el('span', '', armed ? question : label));
   button.addEventListener('click', () => {
-    window.clearTimeout(chipTimer);
-    if (!armed) {
-      armedChip = key;
-      chipTimer = window.setTimeout(() => {
-        armedChip = '';
+    window.clearTimeout(armedTimer);
+    if (armedKey !== key) {
+      armedKey = key;
+      armedTimer = window.setTimeout(() => {
+        armedKey = '';
         refresh();
       }, 3500);
     } else {
-      armedChip = '';
-      if (kind === 'win') cancelWin(prize, n);
-      else putBack(prize, n);
+      armedKey = '';
+      action();
     }
     refresh();
   });
+  return button;
+}
+
+function chip(prize: Prize, n: number, kind: 'win' | 'out'): HTMLElement {
+  const button =
+    kind === 'win'
+      ? askButton(`win:${prize.id}:${n}`, String(n), `Cancel ${n}?`, () => cancelWin(prize, n), 'chip')
+      : askButton(`out:${prize.id}:${n}`, String(n), `Put ${n} back?`, () => putBack(prize, n), 'chip cancelled');
+  button.title = kind === 'win' ? 'Cancel this winner' : 'Cancelled. Click to let it take part in draws again.';
   const item = el('li');
   item.append(button);
   return item;
+}
+
+const PENCIL =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.2 2.3l2.5 2.5-8.1 8.1-3.2.7.7-3.2z"/></svg>';
+
+function startRename(id: string): void {
+  if (show.phase !== 'idle') return;
+  renamingId = id;
+  refresh();
+}
+
+/** The prize list. A row turns into a text box while its prize is being renamed. */
+function renderPrizeList(idle: boolean): void {
+  // Leave the list alone while the host is typing a name, or the text box would lose its place.
+  const typing = prizeList.querySelector('input.rename');
+  if (renamingId && typing && document.activeElement === typing) return;
+
+  prizeList.replaceChildren(
+    ...state.prizes.map((p, i) => {
+      const item = el('li', 'prize-item');
+
+      if (p.id === renamingId && idle) {
+        const input = el('input', 'rename');
+        input.type = 'text';
+        input.maxLength = 40;
+        input.value = p.name;
+        input.setAttribute('aria-label', `New name for ${p.name}`);
+        const finish = (keep: boolean) => {
+          if (renamingId !== p.id) return;
+          renamingId = null;
+          const name = input.value.trim();
+          if (keep && name) {
+            p.name = name;
+            saveState(state);
+          }
+          refresh();
+        };
+        input.addEventListener('keydown', (e) => {
+          // These keys belong to the text box. Without this, Enter would also reach the stage and start a draw.
+          if (e.key === 'Enter' || e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            finish(e.key === 'Enter');
+          }
+        });
+        input.addEventListener('blur', () => finish(true));
+        item.append(input);
+        queueMicrotask(() => {
+          input.focus();
+          input.select();
+        });
+        return item;
+      }
+
+      const row = el('button', 'prize-row');
+      row.type = 'button';
+      row.disabled = !idle;
+      row.setAttribute('aria-pressed', String(p.id === state.currentId));
+      if (left(p) === 0) row.classList.add('done');
+      row.append(el('span', 'name', p.name), el('span', 'progress', `${p.winners.length} / ${p.count}`));
+      if (i < 9) row.append(el('kbd', '', String(i + 1)));
+      row.addEventListener('click', () => selectPrize(p.id));
+      row.addEventListener('dblclick', () => startRename(p.id));
+
+      const rename = el('button', 'rename-button');
+      rename.type = 'button';
+      rename.disabled = !idle;
+      rename.title = 'Rename';
+      rename.setAttribute('aria-label', `Rename ${p.name}`);
+      rename.innerHTML = PENCIL;
+      rename.addEventListener('click', () => startRename(p.id));
+
+      item.append(row, rename);
+      return item;
+    }),
+  );
+}
+
+// ---------- History: copies of earlier states ----------
+
+/** Is there anything here the host could miss once it is wiped? */
+function worthKeeping(): boolean {
+  const fresh = defaultState();
+  const only = state.prizes[0];
+  return (
+    hasResults() ||
+    state.prizes.length !== 1 ||
+    only.name !== fresh.prizes[0].name ||
+    only.count !== 1 ||
+    state.min !== fresh.min ||
+    state.max !== fresh.max
+  );
+}
+
+/** Save a copy of the current state under History. Returns false when there was nothing worth saving. */
+function keepCopy(reason: string): boolean {
+  if (!worthKeeping()) return false;
+  archive.unshift(snapshot(state, reason));
+  archive.length = Math.min(archive.length, MAX_SNAPSHOTS);
+  saveHistory(archive);
+  return true;
+}
+
+/** Swap in a whole different state and rebuild everything that depends on it. */
+function adopt(next: State): void {
+  closeBoard();
+  armedKey = '';
+  renamingId = null;
+  Object.assign(state, next);
+  saveState(state);
+  show.showNumbers = state.showNumbers;
+  syncInputs();
+  buildField();
+  refresh();
+}
+
+function goBack(entry: Snapshot): void {
+  if (show.phase !== 'idle') return;
+  const kept = keepCopy('Before going back to an earlier copy');
+  adopt(structuredClone(entry.state));
+  say(
+    `Back to the copy from ${stamp(entry.at).slice(0, 16)}.` +
+      (kept ? ' What was here before is saved under History.' : ''),
+  );
+}
+
+function renderArchive(): void {
+  archiveSummary.textContent = archive.length ? `${archive.length} saved` : '';
+  if (archive.length === 0) {
+    archiveList.replaceChildren(el('li', 'empty', 'Nothing saved yet.'));
+    return;
+  }
+  archiveList.replaceChildren(
+    ...archive.map((entry) => {
+      const s = entry.state;
+      const winners = s.prizes.reduce((sum, p) => sum + p.winners.length, 0);
+      const item = el('li');
+      const buttons = el('div', 'buttons');
+      buttons.append(
+        askButton(`back:${entry.id}`, 'Go back', 'Go back?', () => goBack(entry)),
+        askButton(
+          `drop:${entry.id}`,
+          'Delete',
+          'Delete?',
+          () => {
+            archive.splice(archive.indexOf(entry), 1);
+            saveHistory(archive);
+          },
+          'danger',
+        ),
+      );
+      item.append(
+        el('span', 'when', stamp(entry.at).slice(0, 16)),
+        buttons,
+        el(
+          'span',
+          'what',
+          `${entry.reason}. ${plural(s.prizes.length, 'prize')}, ${plural(winners, 'winner')}, numbers ${s.min} to ${s.max}.`,
+        ),
+      );
+      return item;
+    }),
+  );
 }
 
 /** Bring every control in line with the current state. Safe to call at any time. */
@@ -343,27 +578,15 @@ function refresh(): void {
     free === total ? plural(total, 'number') : `${free.toLocaleString()} of ${total.toLocaleString()} numbers left`;
 
   // Prizes
-  prizeList.replaceChildren(
-    ...state.prizes.map((p, i) => {
-      const row = el('button', 'prize-row');
-      row.type = 'button';
-      row.disabled = !idle;
-      row.setAttribute('aria-pressed', String(p.id === state.currentId));
-      if (left(p) === 0) row.classList.add('done');
-      row.append(el('span', 'name', p.name), el('span', 'progress', `${p.winners.length} / ${p.count}`));
-      if (i < 9) row.append(el('kbd', '', String(i + 1)));
-      row.addEventListener('click', () => selectPrize(p.id));
-      const item = el('li');
-      item.append(row);
-      return item;
-    }),
-  );
+  renderPrizeList(idle);
   addPrizeButton.disabled = !idle;
 
   // Main action
   drawButton.disabled = !((idle && !!prize) || show.phase === 'revealed');
   drawLabel.textContent = primaryLabel();
   voidButton.hidden = !(show.phase === 'revealed' && onScreen !== null);
+  // An automatic prize goes to the results by itself, so it needs no prompt.
+  stageHint.classList.toggle('on', atFinale() && run!.pace !== 'auto');
 
   // Prize settings
   prizeDetails.hidden = !prize;
@@ -396,13 +619,17 @@ function refresh(): void {
 
   // Stage and results
   boardButton.disabled = !idle || !prize || prize.winners.length === 0;
-  boardLabel.textContent = boardOpen ? 'Hide winners' : 'All winners';
+  boardLabel.textContent = boardOpen() ? 'Hide winners' : 'All winners';
   exportButton.disabled = !hasResults();
   clearButton.disabled = !idle || !hasResults();
+  resetHold.disabled = !idle;
+  if (!idle) closeResetConfirm();
+  renderArchive();
 
-  renderHistory(history, state);
-  if (boardOpen) {
-    if (prize && prize.winners.length) paintBoard(prize);
+  renderHistory(history, state, openBoard);
+  if (boardOpen()) {
+    const shown = state.prizes.find((p) => p.id === boardId);
+    if (shown && shown.winners.length) paintBoard(shown);
     else closeBoard();
   }
 }
@@ -543,6 +770,7 @@ confirmTwice(
     return `Clear ${plural(n, 'result')}?`;
   },
   () => {
+    keepCopy('Before clearing results');
     for (const p of state.prizes) {
       p.winners = [];
       p.cancelled = [];
@@ -550,8 +778,81 @@ confirmTwice(
     saveState(state);
     markWon();
     refresh();
+    say('Results cleared. A copy is saved under History.');
   },
 );
+
+// ---------- Full reset: hold the button, then type the words ----------
+
+const HOLD_MS = 1500;
+let holdTimer = 0;
+
+function startHold(): void {
+  if (resetHold.disabled || holdTimer) return;
+  resetHold.classList.add('holding');
+  holdTimer = window.setTimeout(() => {
+    holdTimer = 0;
+    resetHold.classList.remove('holding');
+    resetHold.hidden = true;
+    resetConfirm.hidden = false;
+    resetInput.value = '';
+    resetGo.disabled = true;
+    resetInput.focus();
+  }, HOLD_MS);
+}
+
+function endHold(): void {
+  if (!holdTimer) return;
+  window.clearTimeout(holdTimer);
+  holdTimer = 0;
+  resetHold.classList.remove('holding');
+  say('Keep the button held down until the bar fills.');
+}
+
+function closeResetConfirm(): void {
+  if (resetConfirm.hidden) return;
+  resetConfirm.hidden = true;
+  resetHold.hidden = false;
+  resetInput.value = '';
+}
+
+const resetTyped = (): boolean => resetInput.value.trim().toLowerCase() === 'full reset';
+
+function fullReset(): void {
+  if (show.phase !== 'idle' || !resetTyped()) return;
+  closeResetConfirm();
+  const kept = keepCopy('Before a full reset');
+  adopt(defaultState());
+  say('Everything is reset.' + (kept ? ' What was here before is saved under History.' : ''));
+}
+
+resetHold.addEventListener('pointerdown', (e) => {
+  if (e.button === 0) startHold();
+});
+for (const type of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) {
+  resetHold.addEventListener(type, endHold);
+}
+resetHold.addEventListener('keydown', (e) => {
+  if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+    e.preventDefault();
+    startHold();
+  }
+});
+resetHold.addEventListener('keyup', (e) => {
+  if (e.key === ' ' || e.key === 'Enter') endHold();
+});
+resetInput.addEventListener('input', () => {
+  resetGo.disabled = !resetTyped();
+});
+resetInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    e.stopPropagation();
+    fullReset();
+  }
+});
+resetGo.addEventListener('click', fullReset);
+resetCancel.addEventListener('click', closeResetConfirm);
 
 exportButton.addEventListener('click', () => downloadCsv(state));
 
@@ -571,7 +872,7 @@ historyToggle.addEventListener('change', () => setShowHistory(historyToggle.chec
 drawButton.addEventListener('click', primaryAction);
 
 boardButton.addEventListener('click', () => {
-  if (boardOpen) closeBoard();
+  if (boardOpen()) closeBoard();
   else openBoard();
 });
 
@@ -594,6 +895,10 @@ panel.addEventListener('click', (e) => {
   active.blur();
 });
 
+history.addEventListener('click', (e) => {
+  if (e.detail > 0 && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+});
+
 let noticeTimer = 0;
 function say(message: string): void {
   notice.textContent = message;
@@ -602,33 +907,67 @@ function say(message: string): void {
   noticeTimer = window.setTimeout(() => notice.classList.remove('on'), 5000);
 }
 
-// The panel and the cursor disappear when the mouse rests, so the projector shows only the stage.
-let sleepTimer = 0;
+// The panel shows only while the mouse is over its corner of the screen, so the
+// projector normally shows nothing but the stage. Space hides it too.
 let keepHidden = false;
-function wake(): void {
+/** True from startup until the host first finds the panel, so it is not whisked away unseen. */
+let introducing = true;
+let cursorTimer = 0;
+
+function overPanelArea(x: number, y: number): boolean {
+  const r = panel.getBoundingClientRect();
+  return x >= 0 && y >= 0 && x <= r.right + 28 && y <= r.bottom + 28;
+}
+
+/** Is the host in the middle of typing into one of the panel's boxes? */
+function typingInPanel(): boolean {
+  const a = document.activeElement;
+  return a instanceof HTMLInputElement && panel.contains(a) && (a.type === 'text' || a.type === 'number');
+}
+
+function showPanel(): void {
   if (keepHidden) return;
   if (show.phase !== 'idle' && show.phase !== 'revealed') return;
   document.body.classList.add('awake');
-  window.clearTimeout(sleepTimer);
-  sleepTimer = window.setTimeout(sleep, 4000);
 }
-function sleep(force = false): void {
-  window.clearTimeout(sleepTimer);
-  const busy = panel.matches(':hover') || panel.contains(document.activeElement);
-  if (busy && !force) {
-    sleepTimer = window.setTimeout(sleep, 2000);
-    return;
-  }
-  if (force && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+
+function hidePanel(): void {
+  introducing = false;
+  const a = document.activeElement;
+  if (a instanceof HTMLElement && panel.contains(a)) a.blur();
   document.body.classList.remove('awake');
 }
-window.addEventListener('pointermove', wake);
-window.addEventListener('pointerdown', wake);
+
+function followMouse(e: PointerEvent): void {
+  // The cursor comes back with any movement and goes away again when the mouse rests.
+  document.body.classList.remove('mouse-idle');
+  window.clearTimeout(cursorTimer);
+  cursorTimer = window.setTimeout(() => document.body.classList.add('mouse-idle'), 2500);
+
+  if (overPanelArea(e.clientX, e.clientY)) {
+    introducing = false;
+    showPanel();
+  } else if (!introducing && !typingInPanel()) {
+    hidePanel();
+  }
+}
+window.addEventListener('pointermove', followMouse);
+window.addEventListener('pointerdown', followMouse);
+
+// Leaving the window altogether counts as leaving the panel's corner.
+document.documentElement.addEventListener('mouseleave', () => {
+  if (!introducing && !typingInPanel()) hidePanel();
+});
+
+// Enter inside the panel must never submit the form and reload the page.
+panel.addEventListener('submit', (e) => e.preventDefault());
 
 window.addEventListener('keydown', (e) => {
   const target = e.target;
+  // A key already handled by a control, or pressed in one that has just gone away, is not for the stage.
+  if (e.defaultPrevented || (target instanceof Node && !target.isConnected)) return;
   // Anything focused inside the panel keeps its normal keyboard behaviour.
-  if (target instanceof HTMLElement && panel.contains(target)) {
+  if (target instanceof HTMLElement && (panel.contains(target) || history.contains(target))) {
     const typing = target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'number');
     if (typing && (e.key === 'Enter' || e.key === 'Escape')) target.blur();
     return;
@@ -638,7 +977,9 @@ window.addEventListener('keydown', (e) => {
     case ' ':
     case 'Enter':
       e.preventDefault();
-      if (!e.repeat) primaryAction();
+      if (e.repeat) break;
+      hidePanel();
+      primaryAction();
       break;
     case 'Escape':
       back();
@@ -661,14 +1002,18 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'b':
     case 'B':
-      if (boardOpen) closeBoard();
+      if (boardOpen()) closeBoard();
       else openBoard();
       break;
     case 'h':
     case 'H':
       keepHidden = !keepHidden;
-      if (keepHidden) sleep(true);
-      else wake();
+      if (keepHidden) hidePanel();
+      say(
+        keepHidden
+          ? 'The panel now stays hidden. Press H to allow it again.'
+          : 'The panel shows again when the mouse is over the top left corner.',
+      );
       break;
     default:
       // 1 to 9 pick the prize the next draw is for.
@@ -683,12 +1028,32 @@ window.addEventListener('resize', () => field?.setPixelRatio(stage.pixelRatio));
 
 // ---------- Start ----------
 
-async function boot(): Promise<void> {
+/** Advance everything by `dt` seconds and draw a frame. */
+function step(dt: number): void {
+  // An automatic prize moves on by itself after a short hold on each winner.
+  if (autoIn > 0 && !paused && (midRun() || atFinale())) {
+    autoIn -= dt;
+    if (autoIn <= 0) {
+      if (midRun()) drawNext(run!);
+      else showResults();
+    }
+  }
+  show.update(dt);
+  stage.render(dt, show.clock);
+}
+
+/** Fill the plain inputs from the state. */
+function syncInputs(): void {
   minInput.value = String(state.min);
   maxInput.value = String(state.max);
+  rangeError.hidden = true;
   repeatsInput.checked = state.allowRepeats;
   numbersInput.checked = state.showNumbers;
   historyToggle.checked = state.showHistory;
+}
+
+async function boot(): Promise<void> {
+  syncInputs();
 
   // The star labels are painted with the display face, so wait for it.
   try {
@@ -699,19 +1064,14 @@ async function boot(): Promise<void> {
 
   buildField();
   refresh();
-  wake();
+  // Open once at startup so the host sees where the panel lives.
+  showPanel();
 
   let last = performance.now();
   const frame = (now: number) => {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    // An automatic quick draw moves on by itself after a short hold on each winner.
-    if (autoIn > 0 && !paused && midRun()) {
-      autoIn -= dt;
-      if (autoIn <= 0) drawNext(run!);
-    }
-    show.update(dt);
-    stage.render(dt, show.clock);
+    step(dt);
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -722,6 +1082,7 @@ async function boot(): Promise<void> {
         show,
         stage,
         state,
+        step,
         get field() {
           return field;
         },

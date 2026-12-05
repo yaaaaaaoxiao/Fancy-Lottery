@@ -27,6 +27,7 @@
     <!-- Winners so far, by prize -->
     <aside id="history" aria-label="Winners so far" hidden></aside>
 
+    <p id="stage-hint">Press <kbd>Space</kbd> to show all results</p>
     <p id="notice" role="status"></p>
 
     <form id="panel" autocomplete="off">
@@ -111,10 +112,41 @@
             <button id="export" type="button">Export CSV</button>
             <button id="clear" type="button" class="danger">Clear results</button>
           </div>
+
+          <div id="reset-zone">
+            <button id="reset-hold" type="button" class="danger hold"><span>Hold for a full reset</span></button>
+            <div id="reset-confirm" hidden>
+              <label class="field"
+                ><span>Type “full reset” to confirm</span
+                ><input id="reset-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+              /></label>
+              <div class="pair">
+                <button id="reset-cancel" type="button">Keep everything</button>
+                <button id="reset-go" type="button" class="danger" disabled>Reset everything</button>
+              </div>
+            </div>
+            <p class="help">
+              A full reset removes every prize, result and setting. A copy is saved under History first.
+            </p>
+          </div>
         </div>
       </details>
 
-      <footer id="panel-foot"><kbd>H</kbd> hides this panel <kbd>Esc</kbd> back to the stars</footer>
+      <details id="archive-details">
+        <summary>History <span id="archive-summary"></span></summary>
+        <div class="body">
+          <p class="help">
+            A copy of everything is kept here before results are cleared, before a full reset, and before going back to
+            an earlier copy.
+          </p>
+          <ol id="archive-list"></ol>
+        </div>
+      </details>
+
+      <footer id="panel-foot">
+        This panel shows while the mouse is over this corner. <kbd>Space</kbd> hides it, <kbd>H</kbd> keeps it hidden,
+        <kbd>Esc</kbd> goes back to the stars.
+      </footer>
     </form>
 
     <script type="module" src="/src/main.ts"></script>

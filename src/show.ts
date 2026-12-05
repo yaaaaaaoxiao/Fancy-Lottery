@@ -162,7 +162,8 @@ export class Show {
         break;
       case 'return':
         this.held = -1;
-        f.dimAll(1);
+        this.curtainDrawn = this.curtain;
+        f.dimAll(this.curtain ? 0.2 : 1);
         this.flyFrom.copy(this.stage.camera.position);
         break;
       case 'idle':
@@ -172,6 +173,13 @@ export class Show {
         break;
     }
     this.events.onPhase(phase);
+  }
+
+  /** Dim or restore the galaxy when the curtain setting has changed. */
+  private syncCurtain(): void {
+    if (this.curtain === this.curtainDrawn) return;
+    this.curtainDrawn = this.curtain;
+    this.field.dimAll(this.curtain ? 0.2 : 1);
   }
 
   /** Work out the order in which the light hops between the last candidates. */
@@ -235,10 +243,7 @@ export class Show {
 
     switch (this.phase) {
       case 'idle': {
-        if (this.curtain !== this.curtainDrawn) {
-          this.curtainDrawn = this.curtain;
-          f.dimAll(this.curtain ? 0.2 : 1);
-        }
+        this.syncCurtain();
         if (this.curtain) {
           ambientTarget = 0.5;
           labelTarget = 0;
@@ -345,7 +350,12 @@ export class Show {
         break;
       }
       case 'return': {
-        ambientTarget = 1;
+        // The results board may come up while the camera is still pulling back.
+        this.syncCurtain();
+        if (this.curtain) {
+          ambientTarget = 0.5;
+          labelTarget = 0;
+        }
         if (this.t >= T.return) this.enter('idle');
         break;
       }

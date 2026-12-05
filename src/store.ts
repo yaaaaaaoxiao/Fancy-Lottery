@@ -62,7 +62,8 @@ export function newPrize(name: string, count = 1, pace: Pace = 'full'): Prize {
   return { id, name, count, pace, winners: [], cancelled: [] };
 }
 
-function defaults(): State {
+/** A brand-new setup: one prize, numbers 1 to 600, nothing drawn. */
+export function defaultState(): State {
   const first = newPrize('First prize');
   return {
     min: 1,
@@ -98,30 +99,33 @@ function cleanPrize(raw: unknown): Prize | null {
   };
 }
 
+/** Turn whatever was stored into a state the app can trust. */
+function cleanState(raw: unknown, base: State): State {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<State>;
+  const min = isInt(s.min) ? s.min : base.min;
+  const max = isInt(s.max) && s.max > min ? s.max : min + 1;
+  const prizes = Array.isArray(s.prizes)
+    ? s.prizes.map(cleanPrize).filter((p): p is Prize => p !== null)
+    : base.prizes;
+  const currentId = prizes.some((p) => p.id === s.currentId) ? (s.currentId as string) : (prizes[0]?.id ?? null);
+  return {
+    min,
+    max,
+    allowRepeats: !!s.allowRepeats,
+    showNumbers: !!s.showNumbers,
+    showHistory: s.showHistory !== false,
+    prizes,
+    currentId,
+  };
+}
+
 /** Everything survives a reload, so an accidental refresh mid-event loses nothing. */
 export function loadState(): State {
-  const base = defaults();
+  const base = defaultState();
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const s = JSON.parse(raw) as Partial<State>;
-      const min = isInt(s.min) ? s.min : base.min;
-      const max = isInt(s.max) && s.max > min ? s.max : min + 1;
-      const prizes = Array.isArray(s.prizes)
-        ? s.prizes.map(cleanPrize).filter((p): p is Prize => p !== null)
-        : base.prizes;
-      const currentId = prizes.some((p) => p.id === s.currentId)
-        ? (s.currentId as string)
-        : (prizes[0]?.id ?? null);
-      return {
-        min,
-        max,
-        allowRepeats: !!s.allowRepeats,
-        showNumbers: !!s.showNumbers,
-        showHistory: s.showHistory !== false,
-        prizes,
-        currentId,
-      };
+      return cleanState(JSON.parse(raw), base);
     }
 
     // Results from the first version of the app, which had no prizes.
@@ -149,6 +153,50 @@ export function saveState(s: State): void {
     localStorage.setItem(KEY, JSON.stringify(s));
   } catch {
     // Private windows can refuse storage; the show still runs.
+  }
+}
+
+// ---------- History: copies of earlier states the host can go back to ----------
+
+export interface Snapshot {
+  id: string;
+  /** When the copy was taken. */
+  at: number;
+  /** What was about to happen, for example "Before a full reset". */
+  reason: string;
+  state: State;
+}
+
+const HISTORY_KEY = 'fancy-lottery/history/v1';
+/** Oldest copies drop off beyond this many. */
+export const MAX_SNAPSHOTS = 30;
+
+export function snapshot(state: State, reason: string): Snapshot {
+  return { id: newPrize('').id, at: Date.now(), reason, state: structuredClone(state) };
+}
+
+export function loadHistory(): Snapshot[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]') as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((e): e is Snapshot => !!e && typeof e === 'object' && typeof (e as Snapshot).state === 'object')
+      .map((e) => ({
+        id: typeof e.id === 'string' && e.id ? e.id : newPrize('').id,
+        at: isInt(e.at) ? e.at : Date.now(),
+        reason: typeof e.reason === 'string' ? e.reason : '',
+        state: cleanState(e.state, defaultState()),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveHistory(list: Snapshot[]): void {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, MAX_SNAPSHOTS)));
+  } catch {
+    // Storage refused or full; the current state is still saved separately.
   }
 }
 
